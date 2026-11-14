@@ -1,0 +1,369 @@
+"""Tier 2: keep-save run as a user runs it (PLAN.md, keep-save, 1-10)."""
+
+import json
+import os
+import stat
+
+import pytest
+
+from filetools import keep_save
+from tests.tier2.conftest import make_docx, sha, snapshot
+
+CMD = "keep-save"
+
+
+@pytest.fixture
+def book(tmp_path):
+    """A save, a copies folder holding ms240 and ms241 (both different from it), and a snapshot
+    of everything, so each test can check nothing it was given was changed (L1)."""
+    save = make_docx(tmp_path / "Book.docx")
+    copies = tmp_path / "compare"
+    copies.mkdir()
+    make_docx(copies / "ms240.docx", revision="10")
+    make_docx(copies / "ms241.docx", revision="11")
+    (copies / "notes.txt").write_text("not a copy\n", encoding="utf-8")
+    before = snapshot(tmp_path)
+
+    class Book:
+        pass
+    b = Book()
+    b.save, b.copies, b.before, b.root = save, copies, before, tmp_path
+    b.unchanged = lambda: snapshot(tmp_path) == before
+    b.added = lambda: sorted(set(snapshot(tmp_path)) - set(before))
+    return b
+
+
+# --- bad arguments: exit 2 ------------------------------------------------------------------------
+
+@pytest.mark.parametrize("args, words", [
+    ((), "required: verb"),
+    (("status", "Book.docx"), "required: --copies"),
+    (("status", "--copies", "compare"), "required: FILE"),
+    (("status", "Book.docx", "--copies", "nowhere"), "the copies folder nowhere is not a folder"),
+    (("status", "Book.docx", "--copies", "Book.docx"),
+     "the copies folder Book.docx is not a folder"),
+    (("status", "Book.docx", "--copies", "compare", "--prefix", ""),
+     "--prefix must not be empty"),
+    (("status", "Book.docx", "--copies", "compare", "--prefix", "a/b"),
+     "--prefix must not contain /"),
+    (("status", "Book.docx", "--copies", "compare", "--start", "-1"),
+     "--start must be 0 or more"),
+    (("status", "Book.docx", "--copies", "compare", "--start", "x"), "invalid int value"),
+    (("status", "Book.docx", "--copies", "compare", "--wait", "-3"),
+     "--wait must be 0 or more seconds"),
+    (("status", "Book.docx", "--copies", "compare", "--tz", "Mars/Olympus"),
+     "--tz Mars/Olympus is not a time zone"),
+    (("keep", "Book.docx", "--copies", "compare", "--check-sha", "xyz"),
+     "--check-sha must be 1 to 64 hexadecimal characters"),
+    (("keep", "Book.docx", "--copies", "compare", "--check-sha", "a" * 65),
+     "--check-sha must be 1 to 64 hexadecimal characters"),
+    (("keep", "Book.docx", "--copies", "compare", "--wait", "5"), "unrecognized arguments"),
+    (("status", "Book.docx", "--copies", "compare", "--check-sha", "ab"),
+     "unrecognized arguments"),
+    (("tidy", "Book.docx"), "invalid choice: 'tidy'"),
+])
+def test_bad_arguments_exit_2_with_a_plain_message(run, book, args, words):
+    result = run(CMD, *args, cwd=book.root)
+    assert (result.code, result.out) == (2, "")
+    assert words in result.err
+    assert "Traceback" not in result.err
+    assert book.unchanged()
+
+
+def test_help_names_both_verbs(script):
+    result = script(CMD, "--help")
+    assert result.code == 0
+    assert "status" in result.out and "keep" in result.out
+    assert "Exit codes: 0 done, 1 refused or not arrived, 2 bad arguments." in result.out
+
+
+@pytest.mark.parametrize("verb, flags", [
+    ("status", ["--copies", "--prefix", "--start", "--wait", "--tz", "--json"]),
+    ("keep", ["--copies", "--prefix", "--start", "--check-sha", "--tz", "--json"]),
+])
+def test_help_for_each_verb_names_its_flags(run, verb, flags):
+    result = run(CMD, verb, "--help")
+    assert result.code == 0
+    for flag in flags:
+        assert flag in result.out
+
+
+# --- status ---------------------------------------------------------------------------------------
+
+def test_status_reports_the_facts_and_writes_nothing(run, book):
+    result = run(CMD, "status", "Book.docx", "--copies", "compare", cwd=book.root)
+    assert (result.code, result.err) == (0, "")
+    lines = result.out.splitlines()
+    assert lines[0] == "file:        Book.docx"
+    assert f"sha256:      {sha(book.save)}" in lines
+    assert "revision:    12" in lines
+    assert "saved:       2026-10-06 18:00 Europe/London, by Ada Example" in lines
+    assert "last copy:   compare/ms241.docx (differs)" in lines
+    assert lines[-1] == "next copy:   compare/ms242.docx"
+    assert book.unchanged()
+
+
+def test_status_says_when_the_save_is_already_kept(run, book):
+    (book.root / "Same.docx").write_bytes((book.copies / "ms241.docx").read_bytes())
+    result = run(CMD, "status", "Same.docx", "--copies", "compare", cwd=book.root)
+    assert result.code == 0
+    assert "last copy:   compare/ms241.docx (identical: this file is already kept)" in result.out
+
+
+@pytest.mark.parametrize("make, reason", [
+    (lambda p: None, "it does not exist"),
+    (lambda p: p.write_bytes(b""), "it is empty (0 bytes)"),
+    (lambda p: p.write_bytes(b"PK\x03\x04half a zip"),
+     "it does not open as a zip (an Office file is a zip): not complete yet?"),
+])
+def test_status_fails_with_exit_1_when_the_file_has_not_arrived(run, book, make, reason):
+    make(book.root / "New.docx")
+    before = snapshot(book.root)
+    result = run(CMD, "status", "New.docx", "--copies", "compare", cwd=book.root)
+    assert (result.code, result.out) == (1, "")
+    end = "" if reason.endswith("?") else "."
+    assert result.err == f"keep-save: New.docx has not arrived: {reason}{end}\n"
+    assert snapshot(book.root) == before
+
+
+def test_status_json(run, book):
+    result = run(CMD, "status", "Book.docx", "--copies", "compare", "--json", cwd=book.root)
+    data = json.loads(result.out)
+    assert result.code == 0
+    assert (data["sha256"], data["revision"], data["modified"], data["next_copy"], data["zone"]) \
+        == (sha(book.save), "12", "2026-10-06T18:00:00+01:00", "compare/ms242.docx",
+            "Europe/London")
+    assert "kept" not in data
+
+
+def test_status_in_another_zone(run, book):
+    result = run(CMD, "status", "Book.docx", "--copies", "compare", "--tz", "UTC",
+                 cwd=book.root)
+    assert "saved:       2026-10-06 17:00 UTC, by Ada Example" in result.out
+
+
+def test_status_on_a_pptx_and_a_text_file(run, book):
+    make_docx(book.root / "Deck.pptx")
+    (book.root / "list.txt").write_text("one\n", encoding="utf-8")
+    deck = run(CMD, "status", "Deck.pptx", "--copies", "compare", cwd=book.root)
+    text = run(CMD, "status", "list.txt", "--copies", "compare", "--prefix", "v", cwd=book.root)
+    assert deck.code == text.code == 0
+    assert "next copy:   compare/ms1.pptx" in deck.out
+    assert "revision:    12" in deck.out
+    assert "next copy:   compare/v1.txt" in text.out
+    assert "revision" not in text.out and "saved:" not in text.out
+
+
+class Clock:
+    """A fake clock: sleeping moves it on, and ON_SLEEP runs at each pause."""
+    def __init__(self, on_sleep=lambda n: None):
+        self.now, self.slept, self.on_sleep = 1000.0, [], on_sleep
+
+    def clock(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+        self.now += seconds
+        self.on_sleep(len(self.slept))
+
+
+def test_wait_looks_again_every_two_seconds_until_the_file_arrives(call, book):
+    late = book.root / "Late.docx"
+    clock = Clock(on_sleep=lambda n: n == 3 and make_docx(late))
+    result = call(keep_save.main, ["status", late, "--copies", book.copies, "--wait", 30],
+                  clock=clock.clock, sleep=clock.sleep)
+    assert result.code == 0
+    assert clock.slept == [2, 2, 2]
+    assert f"file:        {late}" in result.out
+
+
+def test_wait_gives_up_when_the_time_runs_out(call, book):
+    clock = Clock()
+    result = call(keep_save.main, ["status", book.root / "Never.docx", "--copies", book.copies,
+                                   "--wait", 5], clock=clock.clock, sleep=clock.sleep)
+    assert (result.code, result.out) == (1, "")
+    assert clock.slept == [2, 2, 1]
+    assert result.err == (f"keep-save: {book.root / 'Never.docx'} has not arrived after waiting "
+                          "5 seconds: it does not exist.\n")
+
+
+def test_without_wait_there_is_no_pause(call, book):
+    clock = Clock()
+    result = call(keep_save.main, ["status", book.root / "Never.docx", "--copies", book.copies],
+                  clock=clock.clock, sleep=clock.sleep)
+    assert result.code == 1 and clock.slept == []
+
+
+# --- keep -----------------------------------------------------------------------------------------
+
+def test_keep_copies_the_save_as_the_next_number_and_prints_the_diary_line(run, book):
+    result = run(CMD, "keep", "Book.docx", "--copies", "compare", cwd=book.root)
+    assert (result.code, result.err) == (0, "")
+    kept = book.copies / "ms242.docx"
+    assert kept.read_bytes() == book.save.read_bytes()
+    assert book.added() == [str(kept)]
+    lines = result.out.splitlines()
+    assert lines[-2] == "kept:        compare/ms242.docx (SHA-256 of the copy checked)"
+    size = f"{book.save.stat().st_size:,}"
+    assert lines[-1] == (f"`Book.docx` saved 18:00, SHA-256 `{sha(book.save)[:8]}…`, "
+                         f"revision 12, {size} bytes. Kept as `compare/ms242.docx`.")
+    # L1: nothing that was there is changed, moved or gone.
+    after = snapshot(book.root)
+    assert all(after.get(path) == digest for path, digest in book.before.items())
+
+
+def test_keep_json_adds_kept_and_diary(run, book):
+    result = run(CMD, "keep", "Book.docx", "--copies", "compare", "--json", cwd=book.root)
+    data = json.loads(result.out)
+    assert data["kept"] == "compare/ms242.docx"
+    assert data["diary"].endswith("Kept as `compare/ms242.docx`.")
+
+
+def test_keep_into_an_empty_folder_starts_at_one_or_at_start(run, book):
+    (book.root / "empty").mkdir()
+    first = run(CMD, "keep", "Book.docx", "--copies", "empty", cwd=book.root)
+    assert first.code == 0 and (book.root / "empty" / "ms1.docx").exists()
+    (book.root / "other").mkdir()
+    started = run(CMD, "keep", "Book.docx", "--copies", "other", "--start", "203",
+                  cwd=book.root)
+    assert started.code == 0 and (book.root / "other" / "ms203.docx").exists()
+
+
+def test_keep_a_text_file(run, book):
+    (book.root / "list.txt").write_text("one\n", encoding="utf-8")
+    result = run(CMD, "keep", "list.txt", "--copies", "compare", "--prefix", "v", cwd=book.root)
+    assert result.code == 0
+    assert (book.copies / "v1.txt").read_text(encoding="utf-8") == "one\n"
+    assert ", revision" not in result.out.splitlines()[-1]
+
+
+def test_keep_with_the_right_check_sha_in_any_case(run, book):
+    prefix = sha(book.save)[:8].upper()
+    result = run(CMD, "keep", "Book.docx", "--copies", "compare", "--check-sha", prefix,
+                 cwd=book.root)
+    assert result.code == 0 and (book.copies / "ms242.docx").exists()
+
+
+def test_keep_refuses_a_wrong_check_sha_and_changes_nothing(run, book):
+    wrong = "0" * 8 if not sha(book.save).startswith("0" * 8) else "f" * 8
+    result = run(CMD, "keep", "Book.docx", "--copies", "compare", "--check-sha", wrong,
+                 cwd=book.root)
+    assert (result.code, result.out) == (1, "")
+    assert result.err == (f"keep-save: not kept: Book.docx's SHA-256 is {sha(book.save)[:8]}…, "
+                          f"which does not start with {wrong}; it may have changed since it was "
+                          "checked. Check it again.\n")
+    assert book.unchanged()
+
+
+def test_keep_refuses_a_save_identical_to_the_last_copy(run, book):
+    (book.root / "Same.docx").write_bytes((book.copies / "ms241.docx").read_bytes())
+    before = snapshot(book.root)
+    result = run(CMD, "keep", "Same.docx", "--copies", "compare", cwd=book.root)
+    assert (result.code, result.out) == (1, "")
+    assert result.err == ("keep-save: not kept: Same.docx is identical to the last copy, "
+                          "compare/ms241.docx; there is nothing new to keep.\n")
+    assert snapshot(book.root) == before
+
+
+def test_keep_refuses_a_file_that_has_not_arrived(run, book):
+    (book.root / "New.docx").write_bytes(b"")
+    before = snapshot(book.root)
+    result = run(CMD, "keep", "New.docx", "--copies", "compare", cwd=book.root)
+    assert result.code == 1
+    assert result.err == "keep-save: New.docx has not arrived: it is empty (0 bytes).\n"
+    assert snapshot(book.root) == before
+
+
+def test_keep_refuses_when_the_next_name_is_taken_by_something_not_a_copy(run, book):
+    (book.copies / "ms242.docx").mkdir()
+    before = snapshot(book.root)
+    result = run(CMD, "keep", "Book.docx", "--copies", "compare", cwd=book.root)
+    assert result.code == 1
+    assert result.err == ("keep-save: not kept: compare/ms242.docx already exists; nothing "
+                          "was written over. Move it aside, or keep with another --prefix.\n")
+    assert snapshot(book.root) == before
+
+
+def test_keep_refuses_cleanly_when_the_folder_cannot_be_written(run, book):
+    os.chmod(book.copies, stat.S_IRUSR | stat.S_IXUSR)
+    try:
+        result = run(CMD, "keep", "Book.docx", "--copies", "compare", cwd=book.root)
+    finally:
+        os.chmod(book.copies, stat.S_IRWXU)
+    assert (result.code, result.out) == (1, "")
+    assert result.err == ("keep-save: not kept: cannot write in compare (permission denied). "
+                          "Check the folder's permissions.\n")
+    assert book.unchanged()
+
+
+def test_keep_removes_its_own_copy_when_the_copy_does_not_match(call, book, monkeypatch):
+    real = keep_save.copy_new
+
+    def corrupting(source, target):
+        real(source, target)
+        with open(target, "ab") as handle:
+            handle.write(b"!")
+    monkeypatch.setattr(keep_save, "copy_new", corrupting)
+    monkeypatch.chdir(book.root)
+    result = call(keep_save.main, ["keep", "Book.docx", "--copies", "compare"])
+    assert (result.code, result.out) == (1, "")
+    assert result.err == ("keep-save: not kept: the copy compare/ms242.docx did not match "
+                          "Book.docx (did it change while being copied?); the copy was removed. "
+                          "Try again.\n")
+    assert book.unchanged()
+
+
+def test_keep_says_so_plainly_when_the_file_cannot_be_read(run, book):
+    os.chmod(book.save, 0)
+    try:
+        result = run(CMD, "keep", "Book.docx", "--copies", "compare", cwd=book.root)
+    finally:
+        os.chmod(book.save, stat.S_IRUSR | stat.S_IWUSR)
+    assert (result.code, result.out) == (1, "")
+    assert "Traceback" not in result.err
+    assert result.err.startswith("keep-save: cannot read Book.docx (permission denied)")
+    assert book.unchanged()
+
+
+def test_keep_runs_from_any_folder_with_absolute_paths(script, book, tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    result = script(CMD, "keep", book.save, "--copies", book.copies, cwd=elsewhere)
+    assert result.code == 0
+    assert result.out.splitlines()[-1].endswith(f"Kept as `{book.copies / 'ms242.docx'}`.")
+    assert os.listdir(elsewhere) == []
+
+
+def test_names_with_spaces_quotes_and_non_ascii_are_data(script, book):
+    odd = book.root / "Ödd \"name\" $HOME `x` 's.docx"
+    odd.write_bytes(book.save.read_bytes())
+    folder = book.root / "my copies; rm -rf"
+    folder.mkdir()
+    result = script(CMD, "keep", odd.name, "--copies", folder.name, cwd=book.root)
+    assert result.code == 0
+    assert (folder / "ms1.docx").read_bytes() == odd.read_bytes()
+    assert result.out.splitlines()[-1].startswith(f"`{odd.name}` saved 18:00")
+
+
+def test_the_script_refuses_with_exit_1_and_no_traceback(script, book):
+    result = script(CMD, "keep", "Missing.docx", "--copies", "compare", cwd=book.root)
+    assert (result.code, result.out) == (1, "")
+    assert result.err == "keep-save: Missing.docx has not arrived: it does not exist.\n"
+
+
+def test_the_script_rejects_bad_arguments_with_exit_2(script, book):
+    result = script(CMD, "status", "Book.docx", cwd=book.root)
+    assert result.code == 2 and "required: --copies" in result.err
+
+
+def test_keep_refuses_when_the_next_name_appears_just_before_the_copy(run, book, monkeypatch):
+    # Another session keeps a save between the check for the name and the copy: O_EXCL refuses.
+    def appears(path):
+        (book.copies / "ms242.docx").write_bytes(b"theirs")
+        return False
+    monkeypatch.setattr(keep_save.os.path, "lexists", appears)
+    result = run(CMD, "keep", "Book.docx", "--copies", "compare", cwd=book.root)
+    assert result.code == 1
+    assert "compare/ms242.docx already exists; nothing was written over" in result.err
+    assert (book.copies / "ms242.docx").read_bytes() == b"theirs"

@@ -1,0 +1,101 @@
+"""The facts of one file: has it arrived, its hash, size, times and Office properties."""
+
+import hashlib
+import os
+import re
+import stat
+import zipfile
+from datetime import datetime, timedelta, timezone
+from xml.etree import ElementTree
+from zoneinfo import ZoneInfo
+
+ZIP_BASED = {".docx", ".docm", ".dotx", ".dotm", ".pptx", ".pptm", ".potx",
+             ".xlsx", ".xlsm", ".xltx", ".zip"}
+CP = "{http://schemas.openxmlformats.org/package/2006/metadata/core-properties}"
+DCTERMS = "{http://purl.org/dc/terms/}"
+W3CDTF = re.compile(r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)")
+
+
+def is_office(path):
+    return os.path.splitext(str(path))[1].lower() in ZIP_BASED - {".zip"}
+
+
+def is_zip_based(path):
+    return os.path.splitext(str(path))[1].lower() in ZIP_BASED
+
+
+def arrival(path):
+    """None if PATH has fully arrived; otherwise the reason it has not, in plain words."""
+    try:
+        info = os.stat(path)
+    except FileNotFoundError:
+        return "it does not exist"
+    if not stat.S_ISREG(info.st_mode):
+        return "it is not a regular file"
+    if info.st_size == 0:
+        return "it is empty (0 bytes)"
+    if is_zip_based(path):
+        try:
+            with zipfile.ZipFile(path) as archive:
+                archive.namelist()
+        except (zipfile.BadZipFile, EOFError):
+            return "it does not open as a zip (an Office file is a zip): not complete yet?"
+    return None
+
+
+def _parse_time(text):
+    match = W3CDTF.fullmatch((text or "").strip())
+    if not match:
+        return None
+    year, month, day, hour, minute, second, fraction, offset = match.groups()
+    micro = int((fraction or "0")[:6].ljust(6, "0"))
+    if offset == "Z":
+        zone = timezone.utc
+    else:
+        sign = 1 if offset[0] == "+" else -1
+        zone = timezone(sign * timedelta(hours=int(offset[1:3]), minutes=int(offset[4:6])))
+    try:
+        when = datetime(int(year), int(month), int(day), int(hour), int(minute), int(second),
+                        micro, tzinfo=zone)
+    except ValueError:
+        return None
+    return when.astimezone(timezone.utc)
+
+
+def core_properties(path):
+    """Revision, modified time (UTC) and last-modified-by from docProps/core.xml, or None when
+    the file is not zip-based or has no readable core.xml. A missing element is None."""
+    if not is_zip_based(path):
+        return None
+    try:
+        with zipfile.ZipFile(path) as archive:
+            root = ElementTree.fromstring(archive.read("docProps/core.xml"))
+    except (zipfile.BadZipFile, KeyError, OSError, EOFError, ElementTree.ParseError):
+        return None
+
+    def text(tag):
+        element = root.find(tag)
+        return element.text if element is not None else None
+
+    return {
+        "revision": text(CP + "revision"),
+        "modified": _parse_time(text(DCTERMS + "modified")),
+        "modified_by": text(CP + "lastModifiedBy"),
+    }
+
+
+def sha256_of(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def thousands(number):
+    return f"{number:,}"
+
+
+def local_time(when, zone):
+    """WHEN (an aware datetime) in ZONE, as YYYY-MM-DD HH:MM."""
+    return when.astimezone(ZoneInfo(zone)).strftime("%Y-%m-%d %H:%M")
