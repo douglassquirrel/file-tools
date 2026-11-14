@@ -14,8 +14,8 @@ The commands so far:
 
 ## Requirements
 
-- macOS with the Python 3 that comes with it (`/usr/bin/python3`, 3.9 or later). It is written to
-  run under Linux's Python 3.10 too, but hasn't been tried there yet.
+- macOS with the Python 3 that comes with it (`/usr/bin/python3`, 3.9 or later), or Linux's
+  Python 3.10 (tried on 3.10.12, 14 November 2026).
 - Nothing else: standard library only, no packages to install, no Homebrew.
 
 ## Installation
