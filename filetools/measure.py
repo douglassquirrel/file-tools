@@ -1,0 +1,295 @@
+"""measure: facts about files, read only (PLAN.md, measure)."""
+
+import argparse
+import fnmatch
+import json
+import math
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+
+DATE = r"(?P<date>\d{4}-\d\d-\d\d)"
+CLOCK = r"(?P<hour>\d\d):(?P<minute>\d\d)(?::(?P<second>\d\d))?"
+ZONE = r"(?P<zone>Z|[+-]\d\d:\d\d)?"
+FORMS = [re.compile(DATE + "T" + CLOCK + ZONE), re.compile(CLOCK + ZONE),
+         re.compile(DATE)]
+
+
+def utc_time(text, now):
+    """TEXT, one of the forms PLAN.md (measure, 2) names, as an aware UTC datetime; NOW gives
+    today for a time of day alone."""
+    for form in FORMS:
+        match = form.fullmatch(text)
+        if match:
+            break
+    else:
+        raise ValueError(f"{text} is not a time (try 2026-11-27T08:12Z)")
+    parts = match.groupdict()
+    if "hour" in parts and parts["zone"] is None:
+        raise ValueError(f"{text} has no time zone: add Z for UTC")
+    try:
+        day = (datetime.strptime(parts["date"], "%Y-%m-%d").date() if parts.get("date")
+               else now.astimezone(timezone.utc).date())
+        zone = timezone.utc
+        if parts.get("zone") not in (None, "Z"):
+            sign = 1 if parts["zone"][0] == "+" else -1
+            zone = timezone(sign * timedelta(hours=int(parts["zone"][1:3]),
+                                             minutes=int(parts["zone"][4:6])))
+        when = datetime(day.year, day.month, day.day, int(parts.get("hour") or 0),
+                        int(parts.get("minute") or 0), int(parts.get("second") or 0), tzinfo=zone)
+    except ValueError:
+        raise ValueError(f"{text} is not a time (try 2026-11-27T08:12Z)") from None
+    return when.astimezone(timezone.utc)
+
+
+def count_lines(path):
+    """The lines in the file at PATH, counting a last line with no newline."""
+    lines, last = 0, b"\n"
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            lines += block.count(b"\n")
+            last = block[-1:]
+    return lines + (last != b"\n")
+
+
+def count_words(path):
+    """The words in the file at PATH, as str.split() separates them."""
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        return len(handle.read().split())
+
+
+def clock(seconds):
+    """SECONDS as H:MM:SS.s."""
+    tenths = round(seconds * 10)
+    hours, tenths = divmod(tenths, 36000)
+    minutes, tenths = divmod(tenths, 600)
+    return f"{hours}:{minutes:02d}:{tenths // 10:02d}.{tenths % 10}"
+
+
+def duration(text):
+    """The seconds in ffprobe's answer TEXT, or None if it is not one plain duration."""
+    try:
+        seconds = float(text.strip())
+    except ValueError:
+        return None
+    return seconds if math.isfinite(seconds) and seconds >= 0 else None
+
+
+HELP = """Facts about files, read only, so that nobody needs a loop to get them.
+
+  count   how many files are directly in DIR (and how many changed after a time)
+  size    the length in bytes of each file, and the total of each folder
+  length  the playing time of each audio or video file (needs ffprobe, from ffmpeg)
+  lines   how many lines each file has (a last line with no newline counts)
+  words   how many words each file has
+
+Each prints one line per item and a total line; --json prints the same numbers as JSON.
+It never writes, moves or deletes anything, so it has no --dry-run.
+Exit codes: 0 everything measured, 1 something could not be, 2 bad arguments."""
+
+
+def _parser():
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--json", action="store_true",
+                        help="print the same numbers as one JSON object")
+    parser = argparse.ArgumentParser(prog="measure", description=HELP,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    verbs = parser.add_subparsers(dest="verb", required=True)
+    count = verbs.add_parser("count", parents=[common], help="how many files are in DIR")
+    count.add_argument("dir", metavar="DIR")
+    count.add_argument("--pattern", metavar="GLOB", help="only files whose names match (*.wav)")
+    count.add_argument("--newer-than", metavar="TIME|FILE",
+                       help="also count those changed after TIME (2026-11-27T08:12Z, 08:12Z, "
+                            "2026-11-27) or after FILE was")
+    count.add_argument("--recursive", action="store_true", help="count in subfolders too")
+    count.add_argument("--hidden", action="store_true",
+                       help="count names starting with . too")
+    size = verbs.add_parser("size", parents=[common], help="bytes in each file or folder")
+    size.add_argument("paths", metavar="PATH", nargs="+")
+    length = verbs.add_parser("length", parents=[common],
+                              help="the playing time of each file (ffprobe)")
+    length.add_argument("paths", metavar="FILE", nargs="+")
+    length.add_argument("--timeout", type=float, default=30, metavar="SECONDS",
+                        help="the most ffprobe may take over one file (default: 30)")
+    for verb in ("lines", "words"):
+        counted = verbs.add_parser(verb, parents=[common], help=f"{verb} in each file")
+        counted.add_argument("paths", metavar="FILE", nargs="+")
+    return parser, verbs.choices
+
+
+def _arguments(argv, now):
+    parser, verbs = _parser()
+    args = parser.parse_args(argv)
+    error = verbs[args.verb].error
+    args.since = args.since_file = None
+    if args.verb == "count":
+        if not os.path.isdir(args.dir):
+            error(f"{args.dir} is not a folder")
+        if args.newer_than is not None:
+            if os.path.exists(args.newer_than):
+                args.since_file = args.newer_than
+                args.since = datetime.fromtimestamp(os.stat(args.newer_than).st_mtime,
+                                                    timezone.utc)
+            else:
+                try:
+                    args.since = utc_time(args.newer_than, now())
+                except ValueError as problem:
+                    text = str(problem).replace(" is not a time", " is neither a file nor a time")
+                    error(f"--newer-than: {text}")
+    if args.verb == "length" and not args.timeout > 0:
+        error("--timeout must be more than 0 seconds")
+    return args
+
+
+def _files_in(folder, pattern, recursive, hidden):
+    for root, dirs, files in os.walk(folder):
+        if not hidden:
+            dirs[:] = [name for name in dirs if not name.startswith(".")]
+        for name in files:
+            if (hidden or not name.startswith(".")) and \
+                    (pattern is None or fnmatch.fnmatchcase(name, pattern)):
+                path = os.path.join(root, name)
+                if os.path.isfile(path) and not os.path.islink(path):
+                    yield path
+        if not recursive:
+            break
+
+
+def _count(args):
+    files = list(_files_in(args.dir, args.pattern, args.recursive, args.hidden))
+    newer = None
+    if args.since is not None:
+        limit = args.since.timestamp()
+        newer = sum(1 for path in files if os.stat(path).st_mtime > limit)
+    if args.json:
+        when = args.since.strftime("%Y-%m-%dT%H:%M:%SZ") if args.since else None
+        print(json.dumps({"verb": "count", "dir": args.dir, "files": len(files),
+                          "newer": newer, "newer_than": when}, ensure_ascii=False))
+        return 0
+    line = f"{len(files)} file{'' if len(files) == 1 else 's'} in {args.dir}"
+    if args.since is not None:
+        line += f"; {newer} changed after {args.since.strftime('%Y-%m-%d %H:%M:%S')}Z"
+        if args.since_file:
+            line += f" (the time of {args.since_file})"
+    print(line)
+    return 0
+
+
+class LeftOut(Exception):
+    """A path that cannot be measured: its text is why, in plain words."""
+
+
+def _reason(problem):
+    if isinstance(problem, FileNotFoundError):
+        return "it does not exist"
+    return f"it cannot be read ({os.strerror(problem.errno).lower()})"
+
+
+def _size(path):
+    """The bytes in the file at PATH, or in every regular file under the folder at PATH (hidden
+    ones included, symbolic links not followed), with the number of files (None for a file)."""
+    if not os.path.isdir(path):
+        return {"bytes": os.stat(path).st_size}
+
+    def unreadable(problem):
+        raise LeftOut(f"{problem.filename} cannot be read ({os.strerror(problem.errno).lower()})")
+
+    total = files = 0
+    for root, _dirs, names in os.walk(path, onerror=unreadable):
+        for name in names:
+            info = os.lstat(os.path.join(root, name))
+            if stat.S_ISREG(info.st_mode):
+                total, files = total + info.st_size, files + 1
+    return {"bytes": total, "files": files}
+
+
+def _text(counter, key):
+    """A measure of one text file by COUNTER, under KEY; a folder is left out."""
+    def measure_one(path):
+        if os.path.isdir(path):
+            raise LeftOut("it is a folder (only size measures a folder)")
+        return {key: counter(path)}
+    return measure_one
+
+
+NO_FFPROBE = ("length needs ffprobe, which is not installed here. It comes with ffmpeg (on a Mac: "
+              "brew install ffmpeg). Nothing was measured.")
+
+
+def _length(program, run, timeout):
+    """A measure of one file's playing time by PROGRAM (ffprobe), started by RUN."""
+    def measure_one(path):
+        if os.path.isdir(path):
+            raise LeftOut("it is a folder (only size measures a folder)")
+        with open(path, "rb"):
+            pass
+        command = [program, "-v", "error", "-show_entries", "format=duration", "-of",
+                   "default=noprint_wrappers=1:nokey=1",
+                   "./" + path if path.startswith("-") else path]
+        try:
+            done = run(command, capture_output=True, encoding="utf-8", errors="replace",
+                       timeout=timeout, check=False)
+        except subprocess.TimeoutExpired:
+            raise LeftOut(f"ffprobe took more than {timeout:g} seconds") from None
+        if done.returncode != 0:
+            first = (done.stderr.strip().splitlines() or ["it gave no reason"])[0]
+            raise LeftOut(f"ffprobe could not read it ({first})")
+        seconds = duration(done.stdout)
+        if seconds is None:
+            raise LeftOut("ffprobe gave no playing time")
+        return {"seconds": seconds}
+    return measure_one
+
+
+def _each(paths, measure_one):
+    """Each of PATHS measured: the items (path and numbers) and the errors (path and why)."""
+    items, errors = [], []
+    for path in paths:
+        try:
+            items.append(dict({"path": path}, **measure_one(path)))
+        except LeftOut as why:
+            errors.append({"path": path, "error": str(why)})
+        except OSError as problem:
+            errors.append({"path": path, "error": _reason(problem)})
+    return items, errors
+
+
+def _report(verb, items, errors, key, show, as_json):
+    total = sum(item[key] for item in items)
+    for error in errors:
+        print(f"measure: {error['path']}: {error['error']}; left out.", file=sys.stderr)
+    if as_json:
+        print(json.dumps({"verb": verb, "items": items, "total": total, "errors": errors},
+                         ensure_ascii=False))
+    else:
+        for item in items:
+            print(f"{show(item[key])}  {item['path']}"
+                  + (f" ({item['files']} file{'' if item['files'] == 1 else 's'})"
+                     if "files" in item else ""))
+        print(f"{show(total)}  total")
+    return 1 if errors else 0
+
+
+def main(argv=None, now=None, run=None):
+    """The command: ARGV as typed; NOW (the time, UTC) and RUN (subprocess.run) injected in tests."""
+    now = now or (lambda: datetime.now(timezone.utc))
+    args = _arguments(sys.argv[1:] if argv is None else argv, now)
+    if args.verb == "count":
+        return _count(args)
+    if args.verb == "length":
+        program = shutil.which("ffprobe")
+        if program is None:
+            print(f"measure: {NO_FFPROBE}", file=sys.stderr)
+            return 1
+        items, errors = _each(args.paths, _length(program, run or subprocess.run, args.timeout))
+        return _report("length", items, errors, "seconds", clock, args.json)
+    if args.verb in ("lines", "words"):
+        counter = count_lines if args.verb == "lines" else count_words
+        items, errors = _each(args.paths, _text(counter, args.verb))
+        return _report(args.verb, items, errors, args.verb, str, args.json)
+    items, errors = _each(args.paths, _size)
+    return _report("size", items, errors, "bytes", lambda n: f"{n:,} bytes", args.json)

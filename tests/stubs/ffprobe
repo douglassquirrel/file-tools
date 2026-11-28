@@ -1,0 +1,15 @@
+#!/bin/sh
+# A stand-in for ffprobe (tests only). It logs its arguments, one per line and then "--", to
+# ffprobe.log in the first folder on PATH (where the test linked it), and answers from the first
+# line of the file it is asked about, as the real ffprobe 9.0.2 was seen to answer (28 November 2026):
+#   a number, or N/A     printed as it is, exit 0 (a still image gives N/A)
+#   fail: MESSAGE        "FILE: MESSAGE" on stderr, exit 1
+dir=${PATH%%:*}
+for arg in "$@"; do printf '%s\n' "$arg" >> "$dir/ffprobe.log"; done
+printf -- '--\n' >> "$dir/ffprobe.log"
+for file in "$@"; do :; done
+IFS= read -r line < "$file"
+case $line in
+  fail:*) printf '%s: %s\n' "$file" "${line#fail: }" >&2; exit 1 ;;
+  *) printf '%s\n' "$line" ;;
+esac

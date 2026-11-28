@@ -14,12 +14,16 @@ The commands so far:
 - **`changes`**: what changed in a set of files since the last look. Each file is hashed and
   compared with the last record: unchanged, CHANGED, new or GONE; a folder's files are known by a
   key in their names, so a renamed file is the same file. `--update` writes a new record.
+- **`measure`**: facts about files, read only: how many files are in a folder (and how many
+  changed after a time), their sizes, their playing times, their lines and words.
 
 ## Requirements
 
 - macOS with the Python 3 that comes with it (`/usr/bin/python3`, 3.9 or later), or Linux's
   Python 3.10 (tried on 3.10.12, 14 November 2026).
 - Nothing else: standard library only, no packages to install, no Homebrew.
+- One exception, optional: `measure length` uses `ffprobe`, which comes with ffmpeg (on a Mac,
+  `brew install ffmpeg`). Without it, that one verb says so; everything else works.
 
 ## Installation
 
@@ -28,6 +32,7 @@ git clone https://github.com/douglassquirrel/file-tools.git
 cd file-tools
 ./keep-save --help
 ./changes --help
+./measure --help
 ```
 
 Run the commands from the checkout, by their path, from any folder (`~/file-tools/keep-save …`).
@@ -188,6 +193,68 @@ is never read into memory whole), and the last record. With `--update` it writes
 next record, created only if that name does not exist. It never writes over, moves, renames or
 deletes anything, the records included.
 
+## Usage: measure
+
+```
+measure count  DIR [--pattern GLOB] [--newer-than TIME|FILE] [--recursive] [--hidden] [--json]
+measure size   PATH ... [--json]
+measure length FILE ... [--timeout SECONDS] [--json]
+measure lines  FILE ... [--json]
+measure words  FILE ... [--json]
+```
+
+It only reads: it never writes, moves or deletes anything, so it has no `--dry-run`. Each verb
+prints one line per item and a total; `--json` prints the same numbers as one JSON object. A name
+that starts with `-` goes after `--`, as with any command (`measure lines -- -notes.txt`).
+
+- **`count DIR`**: the regular files directly in DIR. Names starting with `.` are left out unless
+  `--hidden`; `--recursive` counts in subfolders too (not hidden ones, unless `--hidden`); symbolic
+  links are not counted. `--pattern` matches each file's name with shell wildcards, case-sensitive.
+  **`--newer-than`** also counts the files changed strictly after a time: the modification time of a
+  file or folder that exists by that name, or a UTC time, `2026-11-27T08:12:00Z`,
+  `2026-11-27T08:12Z`, either with an offset instead of `Z` (`+01:00`), `2026-11-27` (its midnight
+  UTC) or `08:12Z` (today, UTC). A time with no zone is refused: add `Z` for UTC.
+- **`size PATH ...`**: a file's length in bytes; a folder's total over every regular file in it at
+  any depth, hidden ones included, symbolic links not followed.
+- **`length FILE ...`**: each file's playing time, from `ffprobe`, as hours, minutes and seconds to a
+  tenth. Each file gets `--timeout` seconds (default 30).
+- **`lines FILE ...`**: the number of lines, counting a last line with no newline (`wc -l` does not).
+- **`words FILE ...`**: the number of words, separated by any white space, the text read as UTF-8
+  (bytes that are not UTF-8 are read as a replacement character, so a count always comes).
+
+On invented files (two tones, a note, a hidden file, an older take in a subfolder):
+
+```
+$ measure count takes
+3 files in takes
+
+$ measure count takes --newer-than 2026-11-27T08:30Z
+3 files in takes; 2 changed after 2026-11-27 08:30:00Z
+
+$ measure size takes/notes.txt takes
+42 bytes  takes/notes.txt
+8,842,327 bytes  takes (5 files)
+8,842,369 bytes  total
+
+$ measure length 'takes/take 1.wav' 'takes/take 2.wav' takes/notes.txt
+measure: takes/notes.txt: ffprobe could not read it (takes/notes.txt: Invalid data found when processing input); left out.
+0:00:02.5  takes/take 1.wav
+0:01:35.2  takes/take 2.wav
+0:01:37.8  total
+
+$ measure lines takes/notes.txt
+2  takes/notes.txt
+2  total
+
+$ measure words takes/notes.txt --json
+{"verb": "words", "items": [{"path": "takes/notes.txt", "words": 9}], "total": 9, "errors": []}
+```
+
+With `--newer-than` naming a file, the line ends `(the time of FILE)`. `count --json` gives `dir`,
+`files`, `newer` and `newer_than` (`null` without the flag); the others give `verb`, `items` (each
+`path` with `bytes`, and `files` for a folder; `seconds`; `lines`; or `words`), `total` and `errors`
+(each `path` and `error`).
+
 ## Errors and exit codes
 
 **`keep-save`.** Exit **0**: done. Exit **1**: refused, or FILE has not arrived; nothing was changed. Exit **2**:
@@ -221,6 +288,21 @@ Every message goes to stderr, starting `changes:`.
 | `cannot write in records (permission denied); nothing was recorded. Check the folder's permissions.` | Make the records folder writable. |
 | `--records nowhere is not a folder`, `give at least one --name or --folder`, `'Book.docx' is not LABEL=PATH`, `the label ms is used twice`, `each --folder needs one --glob and one --key, in the same order`, `--glob sub/*.md must not contain /`, `--key ^(fc- is not a regular expression`, `--key ^fc-\d+ has no group: put the part that names a file in ( )` (exit 2) | Correct the command line. |
 
+**`measure`.** Exit **0**: everything measured. Exit **1**: something could not be measured (it is
+named on stderr, starting `measure:`, and left out of the total; the rest are measured), or
+`ffprobe` is missing. Exit **2**: bad arguments.
+
+| Message | What to do |
+|---|---|
+| `take 4.wav: it does not exist; left out.` | Correct the name. |
+| `notes.txt: it cannot be read (permission denied); left out.` / `box: box/sub cannot be read (permission denied); left out.` | Make it readable. |
+| `box: it is a folder (only size measures a folder); left out.` | Give its files, or use `size`. |
+| `take.wav: ffprobe could not read it (take.wav: Invalid data found when processing input); left out.` | It is not audio or video, or it is damaged or still arriving. |
+| `still.png: ffprobe gave no playing time; left out.` | A still image or other file with no duration. |
+| `take.wav: ffprobe took more than 30 seconds; left out.` | Try again, or with a longer `--timeout`. |
+| `length needs ffprobe, which is not installed here. It comes with ffmpeg (on a Mac: brew install ffmpeg). Nothing was measured.` | Install ffmpeg, or do without `length`. |
+| `nowhere is not a folder`, `--newer-than: yesterday is neither a file nor a time (try 2026-11-27T08:12Z)`, `--newer-than: 2026-11-27T08:12 has no time zone: add Z for UTC`, `--timeout must be more than 0 seconds` (exit 2) | Correct the command line. |
+
 ## Testing
 
 ```bash
@@ -230,10 +312,13 @@ Every message goes to stderr, starting `changes:`.
 
 The suite needs no network and no outside programs. Every fixture is invented and made inside the
 test. `tests/tier1/` tests the pure parts (numbering, arrival, `core.xml`, times, reports, and
-`changes`' records, keys and comparison). `tests/tier2/` runs each command as it is typed, in-process
-(`run`), as the real script in a fresh Python (`script`), or with an injected clock (`call`: for
-`keep-save --wait`, and for the time `changes` writes in a record). Coverage: **100%** (183 tests, 28
-November 2026). The whole suite runs in about two seconds, with no slow tests.
+`changes`' records, keys and comparison, `measure`'s times and counts). `tests/tier2/` runs each
+command as it is typed, in-process (`run`), as the real script in a fresh Python (`script`), or with
+the clock injected (`call`: for `keep-save --wait`, the time `changes` records, and `measure`'s
+"today"). The one outside program, `ffprobe`, is replaced by a stand-in, `tests/stubs/ffprobe`, a
+`/bin/sh` script linked onto PATH, which answers as the real one was seen to and logs what it was
+asked; the suite checks at its end that it was not changed. Coverage: **100%** (283 tests, 28
+November 2026). The whole suite runs in a few seconds, with no slow tests.
 
 **Tier 3, by hand, read-only.** On a real save and its copies folder: run `keep-save status` there
 (it writes nothing), then `keep-save keep` with `--copies` pointing at a scratch folder outside the
@@ -243,9 +328,14 @@ its folder changed.
 
 For `changes`: run it on real files without `--update` (it writes nothing), or with `--records`
 pointing at an empty scratch folder outside the project, and compare a hash with `shasum -a 256`. Done
-28 November 2026 on a real book (a 15 MB manuscript, two decks, 421 tickets): 0.2 seconds, a second
+28 November 2026 on a real book (a 5 MB manuscript, decks of 11 and 16 MB, 421 tickets): 0.2 seconds, a second
 look found all 424 unchanged, the manuscript's hash matched `shasum`, and nothing in its folder
 changed.
+
+For `measure`: compare with `ls | wc -l`, `stat -f %z`, `wc -l` and `wc -w` on real files, and run
+`length` on a tone made with `ffmpeg -f lavfi -i sine=duration=2.5`. Done 28 November 2026 with
+ffprobe 9.0.2: a 2.5-second tone gave `0:00:02.5`; a text file and a still image were left out with
+ffprobe's reasons; on a real book's 421 tickets, its manuscript and one ticket, every count matched.
 
 ## Known limitations and non-goals
 
@@ -255,6 +345,8 @@ changed.
   sessions.
 - There is no `--dry-run` flag: `status` is `keep`'s dry run.
 - Times are shown to the minute.
+- `measure` measures what it is given: it does not pick files by age or size (`count --newer-than`
+  counts them, it does not list them), and `length` relies on `ffprobe`.
 - `changes` does not say what changed inside a file, only that it did; it does not look in
   subfolders; and it does not read any older record format of anyone's own (a first run starts
   afresh).
@@ -263,6 +355,7 @@ changed.
 
 - 14 November 2026: `keep-save` added.
 - 28 November 2026: `changes` added.
+- 28 November 2026: `measure` added (`count`, `size`, `length`, `lines`, `words`).
 
 ## Contributing
 
