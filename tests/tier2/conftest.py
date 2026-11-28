@@ -1,5 +1,5 @@
-"""Tier 2: each command run as a user runs it. keep-save calls no outside program, so there are no
-stubs. `run` calls the command's main() in this process with the arguments as typed; `script` starts
+"""Tier 2: each command run as a user runs it. keep-save and changes call no outside program, so they
+need no stubs. `run` calls the command's main() in this process with the arguments as typed; `script` starts
 the real script in a fresh Python; `call` runs main() with the clock and the pause injected."""
 
 import hashlib
@@ -35,8 +35,8 @@ def script(tmp_path):
 def run(tmp_path, capsys, monkeypatch):
     """run(command, *args, cwd=None): the same, but the command's main() in this process (so
     coverage sees it), from CWD; an argparse exit becomes the exit code, as in the script."""
-    from filetools import keep_save
-    mains = {"keep-save": keep_save.main}
+    from filetools import changes, keep_save
+    mains = {"keep-save": keep_save.main, "changes": changes.main}
 
     def go(command, *args, cwd=None):
         monkeypatch.chdir(cwd or tmp_path)
