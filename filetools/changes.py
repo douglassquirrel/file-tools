@@ -1,15 +1,18 @@
 """changes: what changed in a set of files since the last look (PLAN.md, changes)."""
 
 import argparse
+import errno
 import fnmatch
 import json
 import os
 import re
+import stat
 import sys
 import unicodedata
 from datetime import datetime, timezone
 
 from filetools.facts import sha256_of
+from filetools.whole import whole
 
 RECORD = re.compile(r"changes-(\d+)\.json")
 
@@ -209,7 +212,13 @@ def _look_at_folders(folders, globs, keys):
             if name.startswith(".") or not fnmatch.fnmatchcase(name, glob):
                 continue
             full = os.path.join(path, name)
-            if not os.path.isfile(full):
+            try:
+                info = os.stat(full)
+            except OSError as problem:
+                if problem.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+                    continue
+                raise
+            if not stat.S_ISREG(info.st_mode):
                 continue
             k = key_of(name, key)
             if k is None:
@@ -265,15 +274,19 @@ def _read_record(path):
 def _write_record(folder, last, record):
     target = os.path.join(folder, next_record(last))
     try:
-        descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        with whole(target) as part:
+            try:
+                with open(part, "w", encoding="utf-8") as out:
+                    json.dump(record, out, ensure_ascii=False, indent=1)
+                    out.write("\n")
+            except OSError as problem:
+                raise Refused(f"cannot write {target} ({os.strerror(problem.errno).lower()}); "
+                              "nothing was recorded.") from None
     except FileExistsError:
         raise Refused(f"{target} already exists; nothing was written over. Run again.") from None
     except OSError as problem:
         raise Refused(f"cannot write in {folder} ({os.strerror(problem.errno).lower()}); nothing "
                       "was recorded. Check the folder's permissions.") from None
-    with os.fdopen(descriptor, "w", encoding="utf-8") as out:
-        json.dump(record, out, ensure_ascii=False, indent=1)
-        out.write("\n")
     return target
 
 

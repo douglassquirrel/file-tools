@@ -82,9 +82,10 @@ keep-save keep   FILE --copies DIR [--prefix ms] [--start N] [--check-sha HEX] [
   case), opens as a zip. A download still in progress, or a folder view that lags behind, fails
   this check.
 - **`--copies DIR`** (required) is the folder of numbered copies. A copy is a regular file named
-  PREFIX, digits, then FILE's extension exactly (`ms241.docx`); anything else there is ignored. The
-  **last copy** has the highest number; the **next copy** is one more, zero-padded to the same
-  width (`ms099.docx` → `ms100.docx`, `ms9.docx` → `ms10.docx`).
+  PREFIX, digits, then FILE's extension exactly (`ms241.docx`); anything else there is ignored,
+  symbolic links included, though nothing is ever written over one. The **last copy** has the
+  highest number; the **next copy** is one more, zero-padded to the same width (`ms099.docx` →
+  `ms100.docx`, `ms9.docx` → `ms10.docx`).
 - **`--prefix`** (default `ms`): the copies' names before the number; not empty, no `/`.
 - **`--start N`** (default 1): the first number when DIR has no copies yet, unpadded (`ms1.docx`).
 - **`--tz ZONE`** (default `Europe/London`): the time zone times are shown in, such as `UTC` or
@@ -97,8 +98,8 @@ the revision, the time it was saved and by whom, from `docProps/core.xml`; the l
 whether FILE is byte-identical to it; and the next copy's name. It writes nothing.
 **`--wait SECONDS`** looks again every 2 seconds until FILE has arrived or the time is up.
 
-**`keep`** does what `status` does, then copies FILE to the next copy's name, checks the copy's
-SHA-256 against FILE's, and prints the line for the diary:
+**`keep`** does what `status` does, then copies FILE into DIR, checks the copy's SHA-256 against
+FILE's, only then gives it the next copy's name, and prints the line for the diary:
 
 ```
 $ keep-save keep Book.docx --copies compare --check-sha 997b546c
@@ -122,9 +123,13 @@ $ keep-save status Book.docx --copies compare --json
 `keep --json` adds `kept` (the copy's path) and `diary` (the line).
 
 **What it reads and writes.** `status` reads FILE and the copies in DIR and writes nothing. `keep`
-writes one new file, the next copy, created only if that name does not exist. It never writes
-over, moves, renames or deletes FILE or anything in DIR. If the copy's check fails, it removes the
-copy it has just made, and nothing else.
+writes one new file, the next copy, and never writes over, moves, renames or deletes FILE or
+anything that was already in DIR. The copy is written under a hidden `.filetools-….part` name; only
+when it is whole, checked and on the disk does it get its numbered name, and only if that name is
+free. If FILE changes while `keep` works, nothing is kept: run it again. A run that is stopped may
+leave the hidden part file, which later runs ignore and you may delete. On a disk without hard
+links (exFAT, many external drives) there is one instant in which a `kill -9` or a power cut can
+leave an **empty** file under the numbered name.
 
 ## Usage: changes
 
@@ -190,8 +195,9 @@ SHA-256). Times are UTC throughout.
 
 **What it reads and writes.** It reads each file it is given, in blocks of a megabyte (a large deck
 is never read into memory whole), and the last record. With `--update` it writes one new file, the
-next record, created only if that name does not exist. It never writes over, moves, renames or
-deletes anything, the records included.
+next record. It never writes over, moves, renames or deletes anything, the records included. A
+record is written under a hidden `.filetools-….part` name and gets its numbered name only when it is
+whole, as a kept copy does (the same limit on a disk without hard links).
 
 ## Usage: measure
 
@@ -210,8 +216,11 @@ that starts with `-` goes after `--`, as with any command (`measure lines -- -no
 - **`count DIR`**: the regular files directly in DIR. Names starting with `.` are left out unless
   `--hidden`; `--recursive` counts in subfolders too (not hidden ones, unless `--hidden`); symbolic
   links are not counted. `--pattern` matches each file's name with shell wildcards, case-sensitive.
+  If a folder cannot be read, `count` names it on stderr, still prints what it could count, and
+  exits 1 (with `--json`, an `errors` list is added).
   **`--newer-than`** also counts the files changed strictly after a time: the modification time of a
-  file or folder that exists by that name, or a UTC time, `2026-11-27T08:12:00Z`,
+  file or folder that exists by that name (compared to the nanosecond), or a UTC time,
+  `2026-11-27T08:12:00Z`,
   `2026-11-27T08:12Z`, either with an offset instead of `Z` (`+01:00`), `2026-11-27` (its midnight
   UTC) or `08:12Z` (today, UTC). A time with no zone is refused: add `Z` for UTC.
 - **`size PATH ...`**: a file's length in bytes; a folder's total over every regular file in it at
@@ -269,6 +278,7 @@ bad arguments; nothing was read. Every message goes to stderr, starting `keep-sa
 | `not kept: compare/ms242.docx already exists; nothing was written over. Move it aside, or keep with another --prefix.` | Something that is not a copy has the next copy's name (a folder, say). |
 | `not kept: cannot write in compare (permission denied). Check the folder's permissions.` | Make the folder writable, or keep somewhere else. |
 | `not kept: the copy compare/ms242.docx did not match Book.docx (did it change while being copied?); the copy was removed. Try again.` | The file changed during the copy. Check it again. |
+| `not kept: Book.docx changed while it was being checked. Run again.` | The file was saved, replaced or removed while `keep` worked. Run it again. |
 | `cannot read Book.docx (permission denied). Check its permissions.` | Make the file readable. |
 | `the copies folder compare is not a folder`, `--prefix must not be empty`, `--prefix must not contain /`, `--start must be 0 or more`, `--wait must be 0 or more seconds`, `--tz Mars/Olympus is not a time zone`, `--check-sha must be 1 to 64 hexadecimal characters` (exit 2) | Correct the command line. |
 
@@ -286,6 +296,7 @@ Every message goes to stderr, starting `changes:`.
 | `the last record, records/changes-0004.json, cannot be read as a record (it is not JSON); nothing was written. Look at it, and move it aside if it is not a record.` | Something else has a record's name, or the record was damaged. |
 | `records/changes-0005.json already exists; nothing was written over. Run again.` | Another run wrote a record at the same moment. |
 | `cannot write in records (permission denied); nothing was recorded. Check the folder's permissions.` | Make the records folder writable. |
+| `cannot write records/changes-0005.json (no space left on device); nothing was recorded.` | Make room, then run again. |
 | `--records nowhere is not a folder`, `give at least one --name or --folder`, `'Book.docx' is not LABEL=PATH`, `the label ms is used twice`, `each --folder needs one --glob and one --key, in the same order`, `--glob sub/*.md must not contain /`, `--key ^(fc- is not a regular expression`, `--key ^fc-\d+ has no group: put the part that names a file in ( )` (exit 2) | Correct the command line. |
 
 **`measure`.** Exit **0**: everything measured. Exit **1**: something could not be measured (it is
@@ -317,8 +328,8 @@ command as it is typed, in-process (`run`), as the real script in a fresh Python
 the clock injected (`call`: for `keep-save --wait`, the time `changes` records, and `measure`'s
 "today"). The one outside program, `ffprobe`, is replaced by a stand-in, `tests/stubs/ffprobe`, a
 `/bin/sh` script linked onto PATH, which answers as the real one was seen to and logs what it was
-asked; the suite checks at its end that it was not changed. Coverage: **100%** (283 tests, 28
-November 2026). The whole suite runs in a few seconds, with no slow tests.
+asked; the suite checks at its end that it was not changed. Coverage: **99%** (317 tests, 26
+December 2026). The whole suite runs in a few seconds, with no slow tests.
 
 **Tier 3, by hand, read-only.** On a real save and its copies folder: run `keep-save status` there
 (it writes nothing), then `keep-save keep` with `--copies` pointing at a scratch folder outside the
@@ -356,6 +367,11 @@ ffprobe's reasons; on a real book's 421 tickets, its manuscript and one ticket, 
 - 14 November 2026: `keep-save` added.
 - 28 November 2026: `changes` added.
 - 28 November 2026: `measure` added (`count`, `size`, `length`, `lines`, `words`).
+- 26 December 2026: seven mends. `keep-save` and `changes` give a file its numbered name only when
+  it is whole (a run you stopped before today may have left a half copy: compare it with its save);
+  `keep` refuses if the save changes while it works, and no longer counts a symbolic link as a copy.
+  `changes` refuses, rather than calling files GONE, when it cannot look into a folder. `measure
+  count` exits 1 and names a folder it cannot read, and `--newer-than FILE` no longer counts FILE.
 
 ## Contributing
 

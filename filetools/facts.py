@@ -29,14 +29,25 @@ def arrival(path):
     try:
         info = os.stat(path)
     except FileNotFoundError:
+        info = None
+    return arrival_problem(info) or zip_arrival(path)
+
+
+def arrival_problem(info):
+    """Whether a stat result (None for a missing path) can describe an arrived save."""
+    if info is None:
         return "it does not exist"
     if not stat.S_ISREG(info.st_mode):
         return "it is not a regular file"
     if info.st_size == 0:
         return "it is empty (0 bytes)"
+
+
+def zip_arrival(path, handle=None):
+    """Check zip completeness, using the open save when given one."""
     if is_zip_based(path):
         try:
-            with zipfile.ZipFile(path) as archive:
+            with zipfile.ZipFile(handle if handle is not None else path) as archive:
                 archive.namelist()
         except (zipfile.BadZipFile, EOFError):
             return "it does not open as a zip (an Office file is a zip): not complete yet?"
@@ -62,13 +73,13 @@ def _parse_time(text):
     return when.astimezone(timezone.utc)
 
 
-def core_properties(path):
+def core_properties(path, handle=None):
     """Revision, modified time (UTC) and last-modified-by from docProps/core.xml, or None when
     the file is not zip-based or has no readable core.xml. A missing element is None."""
     if not is_zip_based(path):
         return None
     try:
-        with zipfile.ZipFile(path) as archive:
+        with zipfile.ZipFile(handle if handle is not None else path) as archive:
             root = ElementTree.fromstring(archive.read("docProps/core.xml"))
     except (zipfile.BadZipFile, KeyError, OSError, EOFError, ElementTree.ParseError):
         return None
@@ -85,10 +96,14 @@ def core_properties(path):
 
 
 def sha256_of(path):
-    digest = hashlib.sha256()
     with open(path, "rb") as handle:
-        for block in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(block)
+        return sha256_stream(handle)
+
+
+def sha256_stream(handle):
+    digest = hashlib.sha256()
+    for block in iter(lambda: handle.read(1 << 20), b""):
+        digest.update(block)
     return digest.hexdigest()
 
 

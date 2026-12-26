@@ -414,7 +414,6 @@ def test_the_script_runs_as_a_user_runs_it(script, book):
 
 
 @pytest.mark.parametrize("flags", [(), ("--update",)])
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_listable_folder_without_search_permission_is_refused(run, book, flags):
     assert run(CMD, *book.args, "--update", cwd=book.root).code == 3
     before = snapshot(book.root)
@@ -440,7 +439,6 @@ def test_a_folder_entry_with_no_regular_file_is_still_gone(run, book):
     assert "fc-1  GONE" in result.out
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_full_disk_during_record_write_leaves_no_record_and_can_be_retried(
         run, book, monkeypatch):
     import errno

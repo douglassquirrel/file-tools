@@ -10,17 +10,33 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from filetools.copies import last_copy, next_copy
-from filetools.facts import arrival, core_properties, is_office, local_time, sha256_of, thousands
+from filetools.facts import (
+    arrival,
+    arrival_problem,
+    core_properties,
+    is_office,
+    local_time,
+    sha256_of,
+    sha256_stream,
+    thousands,
+    zip_arrival,
+)
+from filetools.whole import whole
 
 
-def gather(file, copies, prefix, start):
+def gather(file, copies, prefix, start, source=None):
     """The facts of FILE (a path as given) and of the numbered copies in the folder COPIES."""
-    info = os.stat(file)
-    digest = sha256_of(file)
-    props = core_properties(file) or {}
+    if source is None:
+        info = os.stat(file)
+        digest = sha256_of(file)
+    else:
+        info = os.fstat(source.fileno())
+        source.seek(0)
+        digest = sha256_stream(source)
+    props = core_properties(file, source) or {}
     ext = os.path.splitext(file)[1]
-    names = [name for name in os.listdir(copies)
-             if os.path.isfile(os.path.join(copies, name))]
+    with os.scandir(copies) as entries:
+        names = [entry.name for entry in entries if entry.is_file(follow_symlinks=False)]
     last = last_copy(names, prefix, ext)
     last_path = os.path.join(copies, last) if last else None
     return {
@@ -91,17 +107,11 @@ def json_report(facts, zone, kept=None, diary=None):
 
 
 
-def copy_new(source, target):
-    """Copy SOURCE to TARGET, creating TARGET only if it does not exist; if the copy fails part
-    way, remove the part written (only ever this new file)."""
-    descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-    try:
-        with os.fdopen(descriptor, "wb") as out, open(source, "rb") as inp:
-            for block in iter(lambda: inp.read(1 << 20), b""):
-                out.write(block)
-    except BaseException:
-        os.remove(target)
-        raise
+def copy_new(source, part):
+    """Copy the open save SOURCE, from its start, into the part file PART."""
+    source.seek(0)
+    with open(part, "wb") as out:
+        out.writelines(iter(lambda: source.read(1 << 20), b""))
 
 
 class Refused(Exception):
@@ -183,12 +193,60 @@ def _await(file, wait, clock, sleep):
         sleep(min(2, left))
         reason = arrival(file)
     if reason:
-        waited = f" after waiting {wait:g} seconds" if wait else ""
-        end = "" if reason.endswith("?") else "."
-        raise Refused(f"{file} has not arrived{waited}: {reason}{end}")
+        _not_arrived(file, reason, wait)
 
 
-def _keep(args, facts):
+def _not_arrived(file, reason, wait=0):
+    waited = f" after waiting {wait:g} seconds" if wait else ""
+    end = "" if reason.endswith("?") else "."
+    raise Refused(f"{file} has not arrived{waited}: {reason}{end}")
+
+
+def _save_info(file):
+    try:
+        return os.stat(file)
+    except FileNotFoundError:
+        return None
+
+
+def _state(info):
+    if info is not None:
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _check_save(file, state, source=None):
+    if (_state(_save_info(file)) != state
+            or (source is not None and _state(os.fstat(source.fileno())) != state)):
+        raise Refused(f"not kept: {file} changed while it was being checked. Run again.")
+
+
+def _open_save(path, flags):
+    return os.open(path, flags | os.O_NONBLOCK)
+
+
+def _keep_save(args):
+    file = args.file
+    info = _save_info(file)
+    reason = arrival_problem(info)
+    if reason:
+        _not_arrived(file, reason)
+    state = _state(info)
+    try:
+        with open(file, "rb", opener=_open_save) as source:
+            _check_save(file, state, source)
+            reason = zip_arrival(file, source)
+            _check_save(file, state, source)
+            if reason:
+                _not_arrived(file, reason)
+            facts = gather(file, args.copies, args.prefix, args.start, source)
+            _check_save(file, state, source)
+            return facts, _keep(args, facts, source, state)
+    except OSError:
+        _check_save(file, state)
+        raise
+
+
+def _keep(args, facts, source, state):
     file, target = args.file, facts["next_copy"]
     if args.check_sha and not facts["sha256"].startswith(args.check_sha.lower()):
         raise Refused(f"not kept: {file}'s SHA-256 is {facts['sha256_short']}…, which does not "
@@ -202,17 +260,21 @@ def _keep(args, facts):
     if os.path.lexists(target):
         raise Refused(exists)
     try:
-        copy_new(file, target)
+        with whole(target) as part:
+            copy_new(source, part)
+            digest = sha256_of(part)
+            _check_save(file, state, source)
+            if digest != facts["sha256"]:
+                raise Refused(f"not kept: the copy {target} did not match {file} (did it change "
+                              "while being copied?); the copy was removed. Try again.")
     except FileExistsError:
+        _check_save(file, state, source)
         raise Refused(exists) from None
     except OSError as problem:
+        _check_save(file, state, source)
         raise Refused(f"not kept: cannot write in {args.copies} "
                       f"({os.strerror(problem.errno).lower()}). "
                       "Check the folder's permissions.") from None
-    if sha256_of(target) != facts["sha256"]:
-        os.remove(target)
-        raise Refused(f"not kept: the copy {target} did not match {file} (did it change while "
-                      "being copied?); the copy was removed. Try again.")
     return target
 
 
@@ -220,14 +282,16 @@ def main(argv=None, clock=None, sleep=None):
     args = _arguments(sys.argv[1:] if argv is None else argv)
     try:
         try:
-            _await(args.file, getattr(args, "wait", 0), clock or time.monotonic,
-                   sleep or time.sleep)
-            facts = gather(args.file, args.copies, args.prefix, args.start)
+            if args.verb == "keep":
+                facts, kept = _keep_save(args)
+            else:
+                _await(args.file, args.wait, clock or time.monotonic, sleep or time.sleep)
+                facts = gather(args.file, args.copies, args.prefix, args.start)
+                kept = None
         except OSError as problem:
             raise Refused(f"cannot read {problem.filename} "
                           f"({os.strerror(problem.errno).lower()}). "
                           "Check its permissions.") from None
-        kept = _keep(args, facts) if args.verb == "keep" else None
     except Refused as refusal:
         print(f"keep-save: {refusal}", file=sys.stderr)
         return 1

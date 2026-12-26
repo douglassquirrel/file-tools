@@ -373,7 +373,6 @@ def test_size_of_a_folder_does_not_follow_a_symbolic_link(run, texts):
     ("takes", ("--recursive",), 4),
     ("takes", ("--recursive", "--json"), 4),
 ])
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_count_reports_unreadable_folders_and_keeps_the_count(run, recordings, root, flags, total):
     unreadable = recordings / "old"
     unreadable.chmod(0)
@@ -390,7 +389,6 @@ def test_count_reports_unreadable_folders_and_keeps_the_count(run, recordings, r
         assert result.out == f"{total} files in {root}\n"
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_count_uses_full_nanoseconds_for_a_reference_file(run, tmp_path):
     base = 1_800_000_000_000_000_300
     for name, offset in [("marker", 0), ("same", 0), ("before", -1), ("after", 1)]:
@@ -403,7 +401,6 @@ def test_count_uses_full_nanoseconds_for_a_reference_file(run, tmp_path):
 
 
 @pytest.mark.parametrize("flags, total", [((), 0), (("--recursive",), 4)])
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_count_reports_a_folder_it_may_list_but_not_enter(run, recordings, flags, total):
     folder = recordings / "old"
     folder.chmod(0o444)
@@ -417,7 +414,6 @@ def test_count_reports_a_folder_it_may_list_but_not_enter(run, recordings, flags
                           "(permission denied); left out.\n")
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_count_as_json_says_which_folder_it_could_not_read(run, recordings):
     folder = recordings / "old"
     folder.chmod(0)
@@ -430,7 +426,6 @@ def test_count_as_json_says_which_folder_it_could_not_read(run, recordings):
         {"path": "takes", "error": "takes/old cannot be read (permission denied)"}]
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_count_passes_over_a_file_that_goes_while_it_counts(run, recordings, monkeypatch):
     real = os.lstat
 

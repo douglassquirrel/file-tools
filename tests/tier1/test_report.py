@@ -198,7 +198,6 @@ def test_the_text_report_for_core_xml_without_a_revision(tmp_path):
     assert "saved:       2026-10-06 18:00 Europe/London, by Ada Example" in lines
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_a_copy_that_fails_part_way_leaves_nothing(tmp_path):
     from filetools.whole import whole
 

@@ -125,18 +125,19 @@ def _arguments(argv, now):
     parser, verbs = _parser()
     args = parser.parse_args(argv)
     error = verbs[args.verb].error
-    args.since = args.since_file = None
+    args.since = args.since_file = args.since_ns = None
     if args.verb == "count":
         if not os.path.isdir(args.dir):
             error(f"{args.dir} is not a folder")
         if args.newer_than is not None:
             if os.path.exists(args.newer_than):
                 args.since_file = args.newer_than
-                args.since = datetime.fromtimestamp(os.stat(args.newer_than).st_mtime,
-                                                    timezone.utc)
+                args.since_ns = os.stat(args.newer_than).st_mtime_ns
+                args.since = datetime.fromtimestamp(args.since_ns // 1_000_000_000, timezone.utc)
             else:
                 try:
                     args.since = utc_time(args.newer_than, now())
+                    args.since_ns = int(args.since.timestamp()) * 1_000_000_000
                 except ValueError as problem:
                     text = str(problem).replace(" is not a time", " is neither a file nor a time")
                     error(f"--newer-than: {text}")
@@ -145,38 +146,53 @@ def _arguments(argv, now):
     return args
 
 
-def _files_in(folder, pattern, recursive, hidden):
-    for root, dirs, files in os.walk(folder):
+def _files_in(folder, pattern, recursive, hidden, onerror):
+    """The lstat of each file to count in FOLDER; ONERROR is told of a folder that cannot be
+    read."""
+    for root, dirs, files in os.walk(folder, onerror=onerror):
         if not hidden:
             dirs[:] = [name for name in dirs if not name.startswith(".")]
         for name in files:
             if (hidden or not name.startswith(".")) and \
                     (pattern is None or fnmatch.fnmatchcase(name, pattern)):
-                path = os.path.join(root, name)
-                if os.path.isfile(path) and not os.path.islink(path):
-                    yield path
+                try:
+                    info = os.lstat(os.path.join(root, name))
+                except FileNotFoundError:
+                    continue
+                except OSError as problem:  # the folder may be listed but not entered
+                    problem.filename = root
+                    onerror(problem)
+                    break
+                if stat.S_ISREG(info.st_mode):
+                    yield info
         if not recursive:
             break
 
 
 def _count(args):
-    files = list(_files_in(args.dir, args.pattern, args.recursive, args.hidden))
+    problems = []
+    files = list(_files_in(args.dir, args.pattern, args.recursive, args.hidden, problems.append))
+    errors = [{"path": args.dir, "error": _folder_error(problem)} for problem in problems]
+    for error in errors:
+        _report_error(error["path"], error["error"])
     newer = None
-    if args.since is not None:
-        limit = args.since.timestamp()
-        newer = sum(1 for path in files if os.stat(path).st_mtime > limit)
+    if args.since_ns is not None:
+        newer = sum(1 for info in files if info.st_mtime_ns > args.since_ns)
     if args.json:
         when = args.since.strftime("%Y-%m-%dT%H:%M:%SZ") if args.since else None
-        print(json.dumps({"verb": "count", "dir": args.dir, "files": len(files),
-                          "newer": newer, "newer_than": when}, ensure_ascii=False))
-        return 0
-    line = f"{len(files)} file{'' if len(files) == 1 else 's'} in {args.dir}"
-    if args.since is not None:
-        line += f"; {newer} changed after {args.since.strftime('%Y-%m-%d %H:%M:%S')}Z"
-        if args.since_file:
-            line += f" (the time of {args.since_file})"
-    print(line)
-    return 0
+        result = {"verb": "count", "dir": args.dir, "files": len(files), "newer": newer,
+                  "newer_than": when}
+        if errors:
+            result["errors"] = errors
+        print(json.dumps(result, ensure_ascii=False))
+    else:
+        line = f"{len(files)} file{'' if len(files) == 1 else 's'} in {args.dir}"
+        if args.since is not None:
+            line += f"; {newer} changed after {args.since.strftime('%Y-%m-%d %H:%M:%S')}Z"
+            if args.since_file:
+                line += f" (the time of {args.since_file})"
+        print(line)
+    return 1 if errors else 0
 
 
 class LeftOut(Exception):
@@ -189,6 +205,10 @@ def _reason(problem):
     return f"it cannot be read ({os.strerror(problem.errno).lower()})"
 
 
+def _folder_error(problem):
+    return f"{problem.filename} cannot be read ({os.strerror(problem.errno).lower()})"
+
+
 def _size(path):
     """The bytes in the file at PATH, or in every regular file under the folder at PATH (hidden
     ones included, symbolic links not followed), with the number of files (None for a file)."""
@@ -196,7 +216,7 @@ def _size(path):
         return {"bytes": os.stat(path).st_size}
 
     def unreadable(problem):
-        raise LeftOut(f"{problem.filename} cannot be read ({os.strerror(problem.errno).lower()})")
+        raise LeftOut(_folder_error(problem))
 
     total = files = 0
     for root, _dirs, names in os.walk(path, onerror=unreadable):
@@ -258,10 +278,14 @@ def _each(paths, measure_one):
     return items, errors
 
 
+def _report_error(path, error):
+    print(f"measure: {path}: {error}; left out.", file=sys.stderr)
+
+
 def _report(verb, items, errors, key, show, as_json):
     total = sum(item[key] for item in items)
     for error in errors:
-        print(f"measure: {error['path']}: {error['error']}; left out.", file=sys.stderr)
+        _report_error(error["path"], error["error"])
     if as_json:
         print(json.dumps({"verb": verb, "items": items, "total": total, "errors": errors},
                          ensure_ascii=False))

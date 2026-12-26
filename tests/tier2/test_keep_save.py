@@ -369,7 +369,6 @@ def test_keep_refuses_when_the_next_name_appears_just_before_the_copy(run, book,
     assert (book.copies / "ms242.docx").read_bytes() == b"theirs"
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_keep_refuses_replacement_during_arrival(run, book, monkeypatch):
     import zipfile
 
@@ -390,7 +389,6 @@ def test_keep_refuses_replacement_during_arrival(run, book, monkeypatch):
     assert not (book.copies / "ms242.docx").exists()
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_keep_refuses_replacement_after_copying(run, book, monkeypatch):
     copy = keep_save.copy_new
 
@@ -407,11 +405,7 @@ def test_keep_refuses_replacement_after_copying(run, book, monkeypatch):
     assert not (book.copies / "ms242.docx").exists()
 
 
-@pytest.mark.parametrize("link_to", [
-    pytest.param("Book.docx",
-                 marks=pytest.mark.xfail(strict=True, reason="waiting for the code")),
-    "missing.docx",
-])
+@pytest.mark.parametrize("link_to", ["Book.docx", "missing.docx"])
 def test_numbered_link_is_ignored_but_its_name_is_taken(run, book, link_to):
     link = book.copies / "ms242.docx"
     link.symlink_to("../" + link_to)
@@ -424,7 +418,6 @@ def test_numbered_link_is_ignored_but_its_name_is_taken(run, book, link_to):
     assert not (book.copies / "ms243.docx").exists()
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_killed_keep_leaves_only_a_hidden_part_and_can_be_retried(run, book):
     import signal
     import subprocess
@@ -457,7 +450,6 @@ raise SystemExit(keep_save.main())
     assert (book.copies / "ms242.docx").read_bytes() == book.save.read_bytes()
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_keep_checks_the_hash_before_publishing(run, book, monkeypatch):
     copy = keep_save.copy_new
 
@@ -486,7 +478,6 @@ def test_keep_says_why_a_missing_or_half_file_has_not_arrived(run, book, name, d
     assert not (book.copies / "ms242.docx").exists()
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_keep_refuses_a_save_removed_while_it_is_copied(run, book, monkeypatch):
     copy = keep_save.copy_new
 
