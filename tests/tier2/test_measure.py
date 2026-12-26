@@ -366,3 +366,79 @@ def test_size_of_a_folder_does_not_follow_a_symbolic_link(run, texts):
     os.symlink(texts / "big", texts / "box" / "link")
     result = measured(run, texts, "size", "box")
     assert result.out.splitlines()[0] == "1,234 bytes  box (3 files)"
+
+
+@pytest.mark.parametrize("root, flags, total", [
+    ("takes/old", (), 0),
+    ("takes", ("--recursive",), 4),
+    ("takes", ("--recursive", "--json"), 4),
+])
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_count_reports_unreadable_folders_and_keeps_the_count(run, recordings, root, flags, total):
+    unreadable = recordings / "old"
+    unreadable.chmod(0)
+    try:
+        result = run(CMD, "count", root, *flags, cwd=recordings.parent)
+    finally:
+        unreadable.chmod(0o755)
+    assert result.code == 1
+    assert result.err == (f"measure: {root}: takes/old cannot be read "
+                          "(permission denied); left out.\n")
+    if "--json" in flags:
+        assert json.loads(result.out)["files"] == total
+    else:
+        assert result.out == f"{total} files in {root}\n"
+
+
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_count_uses_full_nanoseconds_for_a_reference_file(run, tmp_path):
+    base = 1_800_000_000_000_000_300
+    for name, offset in [("marker", 0), ("same", 0), ("before", -1), ("after", 1)]:
+        path = tmp_path / name
+        path.touch()
+        os.utime(path, ns=(base + offset, base + offset))
+    result = run(CMD, "count", ".", "--newer-than", "marker", "--json", cwd=tmp_path)
+    assert (result.code, result.err) == (0, "")
+    assert json.loads(result.out)["newer"] == 1
+
+
+@pytest.mark.parametrize("flags, total", [((), 0), (("--recursive",), 4)])
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_count_reports_a_folder_it_may_list_but_not_enter(run, recordings, flags, total):
+    folder = recordings / "old"
+    folder.chmod(0o444)
+    root = "takes" if flags else "takes/old"
+    try:
+        result = run(CMD, "count", root, *flags, cwd=recordings.parent)
+    finally:
+        folder.chmod(0o755)
+    assert (result.code, result.out) == (1, f"{total} files in {root}\n")
+    assert result.err == (f"measure: {root}: takes/old cannot be read "
+                          "(permission denied); left out.\n")
+
+
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_count_as_json_says_which_folder_it_could_not_read(run, recordings):
+    folder = recordings / "old"
+    folder.chmod(0)
+    try:
+        result = run(CMD, "count", "takes", "--recursive", "--json", cwd=recordings.parent)
+    finally:
+        folder.chmod(0o755)
+    assert result.code == 1
+    assert json.loads(result.out)["errors"] == [
+        {"path": "takes", "error": "takes/old cannot be read (permission denied)"}]
+
+
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_count_passes_over_a_file_that_goes_while_it_counts(run, recordings, monkeypatch):
+    real = os.lstat
+
+    def gone(path, **kwargs):
+        if str(path).endswith("notes.txt"):
+            raise FileNotFoundError(path)
+        return real(path, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", gone)
+    result = run(CMD, "count", "takes", cwd=recordings.parent)
+    assert (result.code, result.out, result.err) == (0, "3 files in takes\n", "")

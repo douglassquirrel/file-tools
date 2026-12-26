@@ -1,6 +1,7 @@
 """Tier 1: gathering a file's facts and the copies, and writing them out (PLAN.md, keep-save, 3,
 4, 7 and 8)."""
 
+import errno
 import hashlib
 import json
 import os
@@ -197,10 +198,17 @@ def test_the_text_report_for_core_xml_without_a_revision(tmp_path):
     assert "saved:       2026-10-06 18:00 Europe/London, by Ada Example" in lines
 
 
-def test_copy_new_removes_its_part_written_copy_when_the_copy_fails(tmp_path):
-    source = tmp_path / "a-folder-not-a-file"
-    source.mkdir()
-    target = tmp_path / "ms1.docx"
-    with pytest.raises(IsADirectoryError):
-        copy_new(source, target)
-    assert not target.exists()
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_a_copy_that_fails_part_way_leaves_nothing(tmp_path):
+    from filetools.whole import whole
+
+    class Failing:
+        def seek(self, position):
+            pass
+
+        def read(self, size):
+            raise OSError(errno.EIO, "input/output error")
+
+    with pytest.raises(OSError, match="input/output"), whole(str(tmp_path / "ms1.docx")) as part:
+        copy_new(Failing(), part)
+    assert list(tmp_path.iterdir()) == []

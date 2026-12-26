@@ -411,3 +411,52 @@ def test_the_script_runs_as_a_user_runs_it(script, book):
     assert result.code == 3
     assert result.out.splitlines()[0] == "last record: none (first run): every file is new"
     assert result.err == ""
+
+
+@pytest.mark.parametrize("flags", [(), ("--update",)])
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_listable_folder_without_search_permission_is_refused(run, book, flags):
+    assert run(CMD, *book.args, "--update", cwd=book.root).code == 3
+    before = snapshot(book.root)
+    tasks = book.root / "tasks"
+    tasks.chmod(0o444)
+    try:
+        result = run(CMD, *book.args, *flags, cwd=book.root)
+    finally:
+        tasks.chmod(0o755)
+    assert (result.code, result.out) == (1, "")
+    assert result.err == ("changes: cannot read tasks/fc-1 - One.md (permission denied); "
+                          "nothing was written. Check its permissions.\n")
+    assert snapshot(book.root) == before
+
+
+def test_a_folder_entry_with_no_regular_file_is_still_gone(run, book):
+    assert run(CMD, *book.args, "--update", cwd=book.root).code == 3
+    ticket = book.root / "tasks" / "fc-1 - One.md"
+    ticket.unlink()
+    ticket.symlink_to(ticket.name)
+    result = run(CMD, *book.args, cwd=book.root)
+    assert (result.code, result.err) == (3, "")
+    assert "fc-1  GONE" in result.out
+
+
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_full_disk_during_record_write_leaves_no_record_and_can_be_retried(
+        run, book, monkeypatch):
+    import errno
+
+    def full_disk(record, out, **kwargs):
+        out.write('{"format":')
+        assert not (book.root / "records" / "changes-0001.json").exists()
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    before = snapshot(book.root)
+    with monkeypatch.context() as patch:
+        patch.setattr(changes.json, "dump", full_disk)
+        result = run(CMD, *book.args, "--update", cwd=book.root)
+    assert (result.code, result.out) == (1, "")
+    assert result.err.count("\n") == 1 and result.err.startswith("changes: cannot write")
+    assert "no space left on device" in result.err
+    assert snapshot(book.root) == before
+    assert run(CMD, *book.args, "--update", cwd=book.root).code == 3
+    assert json.loads((book.root / "records" / "changes-0001.json").read_text())["format"] == 1

@@ -367,3 +367,135 @@ def test_keep_refuses_when_the_next_name_appears_just_before_the_copy(run, book,
     assert result.code == 1
     assert "compare/ms242.docx already exists; nothing was written over" in result.err
     assert (book.copies / "ms242.docx").read_bytes() == b"theirs"
+
+
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_keep_refuses_replacement_during_arrival(run, book, monkeypatch):
+    import zipfile
+
+    replacement = book.root / "unfinished"
+    replacement.write_bytes(b"PK")
+    real = zipfile.ZipFile
+
+    def replacing(*args, **kwargs):
+        archive = real(*args, **kwargs)
+        if replacement.exists():
+            replacement.replace(book.save)
+        return archive
+
+    monkeypatch.setattr(zipfile, "ZipFile", replacing)
+    result = run(CMD, "keep", "Book.docx", "--copies", "compare", cwd=book.root)
+    assert (result.code, result.out) == (1, "")
+    assert "changed" in result.err and "again" in result.err
+    assert not (book.copies / "ms242.docx").exists()
+
+
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_keep_refuses_replacement_after_copying(run, book, monkeypatch):
+    copy = keep_save.copy_new
+
+    def replacing(source, target):
+        copy(source, target)
+        replacement = book.root / "replacement"
+        replacement.write_bytes(book.save.read_bytes())
+        replacement.replace(book.save)
+
+    monkeypatch.setattr(keep_save, "copy_new", replacing)
+    result = run(CMD, "keep", "Book.docx", "--copies", "compare", cwd=book.root)
+    assert (result.code, result.out) == (1, "")
+    assert "changed" in result.err and "again" in result.err
+    assert not (book.copies / "ms242.docx").exists()
+
+
+@pytest.mark.parametrize("link_to", [
+    pytest.param("Book.docx",
+                 marks=pytest.mark.xfail(strict=True, reason="waiting for the code")),
+    "missing.docx",
+])
+def test_numbered_link_is_ignored_but_its_name_is_taken(run, book, link_to):
+    link = book.copies / "ms242.docx"
+    link.symlink_to("../" + link_to)
+    status = run(CMD, "status", "Book.docx", "--copies", "compare", "--json", cwd=book.root)
+    assert json.loads(status.out)["last_copy"] == "compare/ms241.docx"
+    result = run(CMD, "keep", "Book.docx", "--copies", "compare", cwd=book.root)
+    assert (result.code, result.out) == (1, "")
+    assert "compare/ms242.docx already exists" in result.err
+    assert os.readlink(link) == "../" + link_to
+    assert not (book.copies / "ms243.docx").exists()
+
+
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_killed_keep_leaves_only_a_hidden_part_and_can_be_retried(run, book):
+    import signal
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    code = """
+import os
+import signal
+from filetools import keep_save
+
+def interrupted(source, target):
+    with open(target, "wb") as handle:
+        handle.write(b"partial")
+    os.kill(os.getpid(), signal.SIGKILL)
+
+keep_save.copy_new = interrupted
+raise SystemExit(keep_save.main())
+"""
+    before = set(book.copies.iterdir())
+    env = dict(os.environ, PYTHONPATH=str(Path(keep_save.__file__).resolve().parents[1]))
+    args = ["keep", "Book.docx", "--copies", "compare"]
+    result = subprocess.run([sys.executable, "-c", code, *args], check=False, cwd=book.root,
+                            env=env)
+    assert result.returncode == -signal.SIGKILL
+    parts = set(book.copies.iterdir()) - before
+    assert len(parts) == 1
+    assert all(path.name.startswith(".") and path.name.endswith(".part") for path in parts)
+    assert run(CMD, *args, cwd=book.root).code == 0
+    assert (book.copies / "ms242.docx").read_bytes() == book.save.read_bytes()
+
+
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_keep_checks_the_hash_before_publishing(run, book, monkeypatch):
+    copy = keep_save.copy_new
+
+    def corrupting(source, target):
+        copy(source, target)
+        with open(target, "ab") as handle:
+            handle.write(b"!")
+        assert not (book.copies / "ms242.docx").exists()
+
+    monkeypatch.setattr(keep_save, "copy_new", corrupting)
+    result = run(CMD, "keep", "Book.docx", "--copies", "compare", cwd=book.root)
+    assert result.code == 1 and "did not match" in result.err
+    assert book.unchanged()
+
+
+@pytest.mark.parametrize("name, data, why", [
+    ("Missing.docx", None, "it does not exist."),
+    ("Half.docx", b"PK", "it does not open as a zip (an Office file is a zip): not complete yet?"),
+])
+def test_keep_says_why_a_missing_or_half_file_has_not_arrived(run, book, name, data, why):
+    if data is not None:
+        (book.root / name).write_bytes(data)
+    result = run(CMD, "keep", name, "--copies", "compare", cwd=book.root)
+    assert (result.code, result.out) == (1, "")
+    assert result.err == f"keep-save: {name} has not arrived: {why}\n"
+    assert not (book.copies / "ms242.docx").exists()
+
+
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_keep_refuses_a_save_removed_while_it_is_copied(run, book, monkeypatch):
+    copy = keep_save.copy_new
+
+    def removing(source, part):
+        copy(source, part)
+        book.save.unlink()
+
+    monkeypatch.setattr(keep_save, "copy_new", removing)
+    result = run(CMD, "keep", "Book.docx", "--copies", "compare", cwd=book.root)
+    assert (result.code, result.out) == (1, "")
+    assert "changed while it was being checked" in result.err
+    assert not (book.copies / "ms242.docx").exists()
