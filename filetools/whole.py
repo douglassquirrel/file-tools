@@ -15,6 +15,11 @@ NO_FULL_FLUSH = (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOTTY)
 STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
 
 
+class EmptyLeft(OSError):
+    """The file could not be given its name, and the empty file holding that name could not be
+    removed; filename is that file."""
+
+
 def _flush(path):
     """Have PATH's data written to the disk; on a Mac fsync alone does not make the drive write."""
     held = os.open(path, os.O_RDONLY)
@@ -32,14 +37,21 @@ def _flush(path):
 
 def _rename_onto_empty(part, target):
     """For a disk without hard links (exFAT): take the name with an empty file, then rename PART
-    onto it. Stops wait meanwhile; only a kill -9 or a power cut here can leave the empty file."""
+    onto it. Stops wait meanwhile; only a kill -9, a power cut or a drive that drops out here can
+    leave the empty file."""
     held = signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
     try:
         os.close(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
         try:
             os.replace(part, target)
-        except BaseException:
-            os.remove(target)
+        except BaseException as first:
+            try:
+                os.remove(target)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                if isinstance(first, OSError):
+                    raise EmptyLeft(first.errno, first.strerror, target) from None
             raise
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, held)

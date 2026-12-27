@@ -117,7 +117,7 @@ With `--json`:
 
 ```
 $ keep-save status Book.docx --copies compare --json
-{"file": "Book.docx", "sha256": "997b546cc6707227598f9d610609b90a202a7df5f620d80b5721611dd6adad1c", "sha256_short": "997b546c", "size": 675, "file_time": "2026-11-14T10:05:20+00:00", "office": true, "revision": "3", "modified": "2026-11-14T10:05:00+00:00", "modified_by": "Ada Example", "last_copy": "compare/ms03.docx", "identical_to_last": true, "next_copy": "compare/ms04.docx", "arrived": true, "zone": "Europe/London"}
+{"file": "Book.docx", "sha256": "997b546cc6707227598f9d610609b90a202a7df5f620d80b5721611dd6adad1c", "sha256_short": "997b546c", "size": 675, "file_time": "2026-11-14T10:05:20+00:00", "office": true, "revision": "3", "modified": "2026-11-14T10:05:00+00:00", "modified_by": "Ada Example", "last_copy": "compare/ms03.docx", "identical_to_last": true, "last_copy_empty": false, "next_copy": "compare/ms04.docx", "arrived": true, "zone": "Europe/London"}
 ```
 
 `keep --json` adds `kept` (the copy's path) and `diary` (the line).
@@ -128,8 +128,10 @@ anything that was already in DIR. The copy is written under a hidden `.filetools
 when it is whole, checked and on the disk does it get its numbered name, and only if that name is
 free. If FILE changes while `keep` works, nothing is kept: run it again. A run that is stopped may
 leave the hidden part file, which later runs ignore and you may delete. On a disk without hard
-links (exFAT, many external drives) there is one instant in which a `kill -9` or a power cut can
-leave an **empty** file under the numbered name.
+links (exFAT, many external drives) there is one instant in which a `kill -9`, a power cut or a
+drive that drops out can leave an **empty** file under the numbered name. `status` and `keep` call
+a last copy of 0 bytes `EMPTY: 0 bytes, no copy` (with `--json`, `last_copy_empty` is `true`), and
+`keep` goes on to the next number.
 
 ## Usage: changes
 
@@ -277,6 +279,7 @@ bad arguments; nothing was read. Every message goes to stderr, starting `keep-sa
 | `not kept: Book.docx's SHA-256 is 1a2b3c4d…, which does not start with 9f8e7d6c; it may have changed since it was checked. Check it again.` | A newer save has arrived. Check that one, then keep it with its own hash. |
 | `not kept: compare/ms242.docx already exists; nothing was written over. Move it aside, or keep with another --prefix.` | Something that is not a copy has the next copy's name (a folder, say). |
 | `not kept: cannot write in compare (permission denied). Check the folder's permissions.` | Make the folder writable, or keep somewhere else. |
+| `not kept: cannot write in compare (input/output error). An empty file is left at compare/ms242.docx: it is no copy; move it away.` | The drive failed as the copy was being named. Look at the drive, move the empty file away and run again. |
 | `not kept: the copy compare/ms242.docx did not match Book.docx (did it change while being copied?); the copy was removed. Try again.` | The file changed during the copy. Check it again. |
 | `not kept: Book.docx changed while it was being checked. Run again.` | The file was saved, replaced or removed while `keep` worked. Run it again. |
 | `cannot read Book.docx (permission denied). Check its permissions.` | Make the file readable. |
@@ -297,6 +300,7 @@ Every message goes to stderr, starting `changes:`.
 | `records/changes-0005.json already exists; nothing was written over. Run again.` | Another run wrote a record at the same moment. |
 | `cannot write in records (permission denied); nothing was recorded. Check the folder's permissions.` | Make the records folder writable. |
 | `cannot write records/changes-0005.json (no space left on device); nothing was recorded.` | Make room, then run again. |
+| `cannot write in records (input/output error); nothing was recorded. An empty file is left at records/changes-0005.json: move it away.` | The drive failed as the record was being named (a disk without hard links). Look at the drive, move the empty file away and run again. |
 | `--records nowhere is not a folder`, `give at least one --name or --folder`, `'Book.docx' is not LABEL=PATH`, `the label ms is used twice`, `each --folder needs one --glob and one --key, in the same order`, `--glob sub/*.md must not contain /`, `--key ^(fc- is not a regular expression`, `--key ^fc-\d+ has no group: put the part that names a file in ( )` (exit 2) | Correct the command line. |
 
 **`measure`.** Exit **0**: everything measured. Exit **1**: something could not be measured (it is

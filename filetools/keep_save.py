@@ -21,7 +21,7 @@ from filetools.facts import (
     thousands,
     zip_arrival,
 )
-from filetools.whole import whole
+from filetools.whole import EmptyLeft, whole
 
 
 def gather(file, copies, prefix, start, source=None):
@@ -39,6 +39,7 @@ def gather(file, copies, prefix, start, source=None):
         names = [entry.name for entry in entries if entry.is_file(follow_symlinks=False)]
     last = last_copy(names, prefix, ext)
     last_path = os.path.join(copies, last) if last else None
+    last_info = os.stat(last_path) if last_path else None
     return {
         "file": file,
         "sha256": digest,
@@ -51,6 +52,7 @@ def gather(file, copies, prefix, start, source=None):
         "modified_by": props.get("modified_by"),
         "last_copy": last_path,
         "identical_to_last": (sha256_of(last_path) == digest) if last_path else None,
+        "last_copy_empty": (last_info.st_size == 0) if last_path else None,
         "next_copy": os.path.join(copies, next_copy(last, prefix, ext, start)),
     }
 
@@ -80,6 +82,8 @@ def text_report(facts, zone):
         lines.append(f"saved:       {saved}")
     if facts["last_copy"] is None:
         lines.append("last copy:   none")
+    elif facts["last_copy_empty"]:
+        lines.append(f"last copy:   {facts['last_copy']} (EMPTY: 0 bytes, no copy)")
     elif facts["identical_to_last"]:
         lines.append(f"last copy:   {facts['last_copy']} (identical: this file is already kept)")
     else:
@@ -270,6 +274,10 @@ def _keep(args, facts, source, state):
     except FileExistsError:
         _check_save(file, state, source)
         raise Refused(exists) from None
+    except EmptyLeft as problem:
+        raise Refused(f"not kept: cannot write in {args.copies} "
+                      f"({os.strerror(problem.errno).lower()}). An empty file is left at "
+                      f"{target}: it is no copy; move it away.") from None
     except OSError as problem:
         _check_save(file, state, source)
         raise Refused(f"not kept: cannot write in {args.copies} "

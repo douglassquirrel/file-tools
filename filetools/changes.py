@@ -12,7 +12,7 @@ import unicodedata
 from datetime import datetime, timezone
 
 from filetools.facts import sha256_of
-from filetools.whole import whole
+from filetools.whole import EmptyLeft, whole
 
 RECORD = re.compile(r"changes-(\d+)\.json")
 
@@ -284,6 +284,9 @@ def _write_record(folder, last, record):
                               "nothing was recorded.") from None
     except FileExistsError:
         raise Refused(f"{target} already exists; nothing was written over. Run again.") from None
+    except EmptyLeft as problem:
+        raise Refused(f"cannot write in {folder} ({os.strerror(problem.errno).lower()}); nothing "
+                      f"was recorded. An empty file is left at {target}: move it away.") from None
     except OSError as problem:
         raise Refused(f"cannot write in {folder} ({os.strerror(problem.errno).lower()}); nothing "
                       "was recorded. Check the folder's permissions.") from None

@@ -495,8 +495,6 @@ def test_keep_refuses_a_save_removed_while_it_is_copied(run, book, monkeypatch):
 
 # --- an empty file under a copy's name ------------------------------------------------------------
 
-waiting = pytest.mark.xfail(strict=True, reason="waiting for the code")
-
 
 def failing(code):
     def fail(*args, **kwargs):
@@ -516,7 +514,6 @@ def fail_on(monkeypatch, name, ending, code):
     monkeypatch.setattr(os, name, refusing)
 
 
-@waiting
 def test_status_names_an_empty_last_copy_as_no_copy(run, book):
     (book.copies / "ms242.docx").write_bytes(b"")
     result = run(CMD, "status", "Book.docx", "--copies", "compare", cwd=book.root)
@@ -525,7 +522,6 @@ def test_status_names_an_empty_last_copy_as_no_copy(run, book):
     assert "next copy:   compare/ms243.docx\n" in result.out
 
 
-@waiting
 def test_json_says_whether_the_last_copy_is_empty(run, book):
     def empty_said(folder):
         result = run(CMD, "status", "Book.docx", "--copies", folder, "--json", cwd=book.root)
@@ -538,7 +534,6 @@ def test_json_says_whether_the_last_copy_is_empty(run, book):
     assert empty_said("none") is None
 
 
-@waiting
 def test_keep_goes_on_past_an_empty_copy_and_says_so(run, book):
     (book.copies / "ms242.docx").write_bytes(b"")
     result = run(CMD, "keep", "Book.docx", "--copies", "compare", cwd=book.root)
@@ -548,7 +543,6 @@ def test_keep_goes_on_past_an_empty_copy_and_says_so(run, book):
     assert (book.copies / "ms242.docx").read_bytes() == b""
 
 
-@waiting
 def test_keep_names_the_empty_file_it_could_not_remove(run, book, monkeypatch):
     monkeypatch.setattr(os, "link", failing(errno.ENOTSUP))
     fail_on(monkeypatch, "replace", "ms242.docx", errno.EIO)

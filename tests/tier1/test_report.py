@@ -56,6 +56,7 @@ def test_gathers_the_facts_of_an_office_file_and_its_copies(tmp_path):
         "modified_by": "Ada Example",
         "last_copy": os.path.join(str(copies), "ms241.docx"),
         "identical_to_last": False,
+        "last_copy_empty": False,
         "next_copy": os.path.join(str(copies), "ms242.docx"),
     }
 
@@ -174,6 +175,7 @@ def test_the_json_report_carries_every_fact_with_times_in_the_zone(tmp_path):
         "modified_by": "Ada Example",
         "last_copy": str(copies / "ms241.docx"),
         "identical_to_last": False,
+        "last_copy_empty": False,
         "next_copy": str(copies / "ms242.docx"),
         "zone": ZONE,
     }

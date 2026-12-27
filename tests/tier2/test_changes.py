@@ -460,7 +460,6 @@ def test_full_disk_during_record_write_leaves_no_record_and_can_be_retried(
     assert json.loads((book.root / "records" / "changes-0001.json").read_text())["format"] == 1
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_names_the_empty_file_it_could_not_remove(run, book, monkeypatch):
     import errno
 

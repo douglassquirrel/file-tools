@@ -131,7 +131,6 @@ def test_a_part_file_that_cannot_be_tidied_does_not_undo_the_success(tmp_path, m
     assert (tmp_path / "numbered").read_bytes() == b"whole"
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_an_empty_file_already_gone_is_not_reported_as_left(tmp_path, no_links, monkeypatch):
     def gone(target):
         os.unlink(target)
