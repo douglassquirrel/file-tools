@@ -534,3 +534,31 @@ def test_refuses_a_records_folder_it_may_enter_but_not_list(run, book):
     assert (result.code, result.out) == (1, "")
     assert result.err == ("changes: cannot read records (permission denied); nothing was "
                           "written. Check its permissions.\n")
+
+
+@waiting
+def test_names_a_file_it_cannot_read_to_its_end(run, book, monkeypatch):
+    import errno
+
+    from filetools import facts
+
+    class Failing:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *gone):
+            pass
+
+        def read(self, *size):
+            failing(errno.EIO)()
+
+    def opening(path, mode="r", **kwargs):
+        if str(path).endswith("Art.pptx"):
+            return Failing()
+        return open(path, mode, **kwargs)
+
+    monkeypatch.setattr(facts, "open", opening, raising=False)
+    result = run(CMD, *book.args, cwd=book.root)
+    assert (result.code, result.out) == (1, "")
+    assert result.err == ("changes: cannot read Art.pptx (input/output error); nothing was "
+                          "written. Check the disk it is on, then run again.\n")
