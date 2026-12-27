@@ -458,3 +458,23 @@ def test_full_disk_during_record_write_leaves_no_record_and_can_be_retried(
     assert snapshot(book.root) == before
     assert run(CMD, *book.args, "--update", cwd=book.root).code == 3
     assert json.loads((book.root / "records" / "changes-0001.json").read_text())["format"] == 1
+
+
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_names_the_empty_file_it_could_not_remove(run, book, monkeypatch):
+    import errno
+
+    def failing(code):
+        def fail(*args, **kwargs):
+            raise OSError(code, os.strerror(code))
+        return fail
+
+    monkeypatch.setattr(os, "link", failing(errno.ENOTSUP))
+    monkeypatch.setattr(os, "replace", failing(errno.EIO))
+    monkeypatch.setattr(os, "remove", failing(errno.EIO))
+    result = run(CMD, *book.args, "--update", cwd=book.root)
+    target = os.path.join("records", "changes-0001.json")
+    assert (result.code, result.out) == (1, "")
+    assert result.err == (
+        "changes: cannot write in records (input/output error); nothing was recorded. An empty "
+        f"file is left at {target}: move it away.\n")

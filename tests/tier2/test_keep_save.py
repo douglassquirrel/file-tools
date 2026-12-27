@@ -1,5 +1,6 @@
 """Tier 2: keep-save run as a user runs it (PLAN.md, keep-save, 1-10)."""
 
+import errno
 import json
 import os
 import stat
@@ -490,3 +491,71 @@ def test_keep_refuses_a_save_removed_while_it_is_copied(run, book, monkeypatch):
     assert (result.code, result.out) == (1, "")
     assert "changed while it was being checked" in result.err
     assert not (book.copies / "ms242.docx").exists()
+
+
+# --- an empty file under a copy's name ------------------------------------------------------------
+
+waiting = pytest.mark.xfail(strict=True, reason="waiting for the code")
+
+
+def failing(code):
+    def fail(*args, **kwargs):
+        raise OSError(code, os.strerror(code))
+    return fail
+
+
+def fail_on(monkeypatch, name, ending, code):
+    """Make os.NAME raise CODE whenever one of its paths ends with ENDING."""
+    real = getattr(os, name)
+
+    def refusing(*paths, **kwargs):
+        if any(str(path).endswith(ending) for path in paths):
+            failing(code)()
+        return real(*paths, **kwargs)
+
+    monkeypatch.setattr(os, name, refusing)
+
+
+@waiting
+def test_status_names_an_empty_last_copy_as_no_copy(run, book):
+    (book.copies / "ms242.docx").write_bytes(b"")
+    result = run(CMD, "status", "Book.docx", "--copies", "compare", cwd=book.root)
+    assert result.code == 0
+    assert "last copy:   compare/ms242.docx (EMPTY: 0 bytes, no copy)\n" in result.out
+    assert "next copy:   compare/ms243.docx\n" in result.out
+
+
+@waiting
+def test_json_says_whether_the_last_copy_is_empty(run, book):
+    def empty_said(folder):
+        result = run(CMD, "status", "Book.docx", "--copies", folder, "--json", cwd=book.root)
+        return json.loads(result.out)["last_copy_empty"]
+
+    assert empty_said("compare") is False
+    (book.copies / "ms242.docx").write_bytes(b"")
+    assert empty_said("compare") is True
+    (book.root / "none").mkdir()
+    assert empty_said("none") is None
+
+
+@waiting
+def test_keep_goes_on_past_an_empty_copy_and_says_so(run, book):
+    (book.copies / "ms242.docx").write_bytes(b"")
+    result = run(CMD, "keep", "Book.docx", "--copies", "compare", cwd=book.root)
+    assert result.code == 0
+    assert "compare/ms242.docx (EMPTY: 0 bytes, no copy)" in result.out
+    assert sha(book.copies / "ms243.docx") == sha(book.save)
+    assert (book.copies / "ms242.docx").read_bytes() == b""
+
+
+@waiting
+def test_keep_names_the_empty_file_it_could_not_remove(run, book, monkeypatch):
+    monkeypatch.setattr(os, "link", failing(errno.ENOTSUP))
+    fail_on(monkeypatch, "replace", "ms242.docx", errno.EIO)
+    fail_on(monkeypatch, "remove", "ms242.docx", errno.EIO)
+    result = run(CMD, "keep", "Book.docx", "--copies", "compare", cwd=book.root)
+    assert (result.code, result.out) == (1, "")
+    assert result.err == (
+        "keep-save: not kept: cannot write in compare (input/output error). An empty file is "
+        "left at compare/ms242.docx: it is no copy; move it away.\n")
+    assert (book.copies / "ms242.docx").read_bytes() == b""

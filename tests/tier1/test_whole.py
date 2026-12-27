@@ -131,6 +131,23 @@ def test_a_part_file_that_cannot_be_tidied_does_not_undo_the_success(tmp_path, m
     assert (tmp_path / "numbered").read_bytes() == b"whole"
 
 
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_an_empty_file_already_gone_is_not_reported_as_left(tmp_path, no_links, monkeypatch):
+    def gone(target):
+        os.unlink(target)
+        raise FileNotFoundError(errno.ENOENT, "no such file")
+
+    def broken(*args):
+        raise OSError(errno.EIO, "input/output error")
+
+    monkeypatch.setattr(os, "replace", broken)
+    monkeypatch.setattr(os, "remove", gone)
+    with pytest.raises(OSError) as raised:
+        put(tmp_path / "numbered")
+    assert type(raised.value) is OSError and raised.value.errno == errno.EIO
+    assert list(tmp_path.iterdir()) == []
+
+
 @pytest.mark.skipif(not hasattr(fcntl, "F_FULLFSYNC"), reason="only a Mac has the full flush")
 @pytest.mark.parametrize("code, published", [(errno.ENOTSUP, True), (errno.EIO, False)])
 def test_a_disk_may_lack_the_full_flush_but_not_fail_it(tmp_path, monkeypatch, code, published):
