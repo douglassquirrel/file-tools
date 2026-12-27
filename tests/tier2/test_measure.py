@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 from datetime import datetime, timezone
 
 import pytest
@@ -436,4 +437,19 @@ def test_count_passes_over_a_file_that_goes_while_it_counts(run, recordings, mon
 
     monkeypatch.setattr(os, "lstat", gone)
     result = run(CMD, "count", "takes", cwd=recordings.parent)
+    assert (result.code, result.out, result.err) == (0, "3 files in takes\n", "")
+
+
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_count_passes_over_a_subfolder_that_goes_while_it_runs(run, recordings, monkeypatch):
+    real, gone = os.lstat, []
+
+    def going(path, **kwargs):
+        if str(path).endswith("notes.txt") and not gone:
+            gone.append(True)
+            shutil.rmtree(recordings / "old")
+        return real(path, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", going)
+    result = run(CMD, "count", "takes", "--recursive", cwd=recordings.parent)
     assert (result.code, result.out, result.err) == (0, "3 files in takes\n", "")

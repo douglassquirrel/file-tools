@@ -553,3 +553,207 @@ def test_keep_names_the_empty_file_it_could_not_remove(run, book, monkeypatch):
         "keep-save: not kept: cannot write in compare (input/output error). An empty file is "
         "left at compare/ms242.docx: it is no copy; move it away.\n")
     assert (book.copies / "ms242.docx").read_bytes() == b""
+
+
+# --- the folder is flushed; the save is not its own copy; a taken name; reading and writing -------
+
+waiting = pytest.mark.xfail(strict=True, reason="waiting for the code")
+KEEP = ("keep", "Book.docx", "--copies", "compare")
+
+
+@waiting
+def test_keep_does_not_say_kept_when_the_folder_cannot_be_flushed(run, book, monkeypatch):
+    real = os.fsync
+
+    def folders_fail(descriptor):
+        if stat.S_ISDIR(os.fstat(descriptor).st_mode):
+            failing(errno.EIO)()
+        real(descriptor)
+
+    monkeypatch.setattr(os, "fsync", folders_fail)
+    result = run(CMD, *KEEP, cwd=book.root)
+    assert (result.code, result.out) == (1, "")
+    assert result.err == (
+        "keep-save: compare/ms242.docx is written and checked, but compare could not be flushed "
+        "to disk (input/output error): a power cut could still take it away. Check that disk.\n")
+    assert sha(book.copies / "ms242.docx") == sha(book.save)
+
+
+SAME = ("keep-save: not kept: {} and the last copy, {}, are the same file, so there is no second "
+        "copy. Keep into another folder (--copies) or with another --prefix.\n")
+
+
+@waiting
+def test_keep_refuses_when_the_last_copy_is_a_hard_link_to_the_save(run, book):
+    os.link(book.save, book.copies / "ms242.docx")
+    before = snapshot(book.root)
+    result = run(CMD, *KEEP, cwd=book.root)
+    assert (result.code, result.out) == (1, "")
+    assert result.err == SAME.format("Book.docx", "compare/ms242.docx")
+    assert snapshot(book.root) == before
+
+
+@waiting
+def test_keep_refuses_a_save_that_lies_in_the_copies_folder_as_the_last_copy(run, book):
+    result = run(CMD, "keep", "compare/ms241.docx", "--copies", "compare", cwd=book.root)
+    assert (result.code, result.out) == (1, "")
+    assert result.err == SAME.format("compare/ms241.docx", "compare/ms241.docx")
+    assert book.unchanged()
+
+
+@waiting
+def test_status_says_when_the_last_copy_is_the_save_itself(run, book):
+    def status(*more):
+        return run(CMD, "status", "Book.docx", "--copies", "compare", *more, cwd=book.root).out
+
+    assert json.loads(status("--json"))["last_copy_same_file"] is False
+    os.link(book.save, book.copies / "ms242.docx")
+    assert json.loads(status("--json"))["last_copy_same_file"] is True
+    assert ("last copy:   compare/ms242.docx (the same file as this one: no second copy)\n"
+            in status())
+
+
+TAKEN = ("keep-save: not kept: compare/ms242.docx already exists; nothing was written over. "
+         "Run again.\n")
+
+
+@waiting
+def test_keep_says_run_again_when_another_run_took_the_name(run, book, monkeypatch):
+    gather = keep_save.gather
+
+    def then_theirs(*args):
+        facts = gather(*args)
+        (book.copies / "ms242.docx").write_bytes(b"theirs")
+        return facts
+
+    monkeypatch.setattr(keep_save, "gather", then_theirs)
+    result = run(CMD, *KEEP, cwd=book.root)
+    assert (result.code, result.err) == (1, TAKEN)
+    assert (book.copies / "ms242.docx").read_bytes() == b"theirs"
+
+
+@waiting
+def test_keep_says_run_again_when_the_name_is_taken_during_the_copy(run, book, monkeypatch):
+    copy = keep_save.copy_new
+
+    def meanwhile(source, part):
+        copy(source, part)
+        (book.copies / "ms242.docx").write_bytes(b"theirs")
+
+    monkeypatch.setattr(keep_save, "copy_new", meanwhile)
+    result = run(CMD, *KEEP, cwd=book.root)
+    assert (result.code, result.err) == (1, TAKEN)
+    assert (book.copies / "ms242.docx").read_bytes() == b"theirs"
+
+
+def case_blind(folder):
+    (folder / "probe").write_bytes(b"")
+    found = (folder / "PROBE").exists()
+    (folder / "probe").unlink()
+    return found
+
+
+def test_keep_says_move_aside_for_a_name_in_another_case(run, book, tmp_path):
+    if not case_blind(tmp_path):
+        pytest.skip("this disk tells names apart by case")
+    (book.copies / "MS242.docx").write_bytes(b"not a copy")
+    result = run(CMD, *KEEP, cwd=book.root)
+    assert result.code == 1 and "Move it aside" in result.err
+
+
+FULL = ("keep-save: not kept: cannot write in compare (no space left on device). Make room, then "
+        "run again.\n")
+
+
+@waiting
+@pytest.mark.parametrize("module, name", [(keep_save, "copy_new"), (os, "fsync"), (os, "link")])
+def test_keep_calls_a_full_disk_a_full_disk(run, book, monkeypatch, module, name):
+    monkeypatch.setattr(module, name, failing(errno.ENOSPC))
+    result = run(CMD, *KEEP, cwd=book.root)
+    assert (result.code, result.out, result.err) == (1, "", FULL)
+    assert book.unchanged()
+
+
+@waiting
+def test_keep_does_not_blame_permissions_for_a_failing_disk(run, book, monkeypatch):
+    monkeypatch.setattr(keep_save, "copy_new", failing(errno.EIO))
+    result = run(CMD, *KEEP, cwd=book.root)
+    assert result.err == ("keep-save: not kept: cannot write in compare (input/output error). "
+                          "Check that disk, then run again.\n")
+
+
+class Unreadable:
+    """An open file whose reads fail from the FIRST_BAD'th start-from-the-top on."""
+
+    def __init__(self, handle, first_bad):
+        self.handle, self.first_bad, self.starts = handle, first_bad, 0
+
+    def __getattr__(self, name):
+        return getattr(self.handle, name)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *gone):
+        self.handle.close()
+
+    def seek(self, *where):
+        self.starts += 1
+        return self.handle.seek(*where)
+
+    def read(self, *size):
+        if self.starts >= self.first_bad:
+            failing(errno.EIO)()
+        return self.handle.read(*size)
+
+
+HALF = ("cannot read {} (input/output error). Check that it has arrived whole, and the disk it is "
+        "on, then run again.\n")
+
+
+@waiting
+@pytest.mark.parametrize("first_bad", [1, 2], ids=["while-checked", "while-copied"])
+def test_keep_says_the_save_cannot_be_read(run, book, monkeypatch, first_bad):
+    (book.root / "Book.txt").write_bytes(b"an invented save\n")
+
+    def opening(path, mode="r", **kwargs):
+        handle = open(path, mode, **kwargs)  # noqa: SIM115  (the caller closes it)
+        return Unreadable(handle, first_bad) if path == "Book.txt" else handle
+
+    monkeypatch.setattr(keep_save, "open", opening, raising=False)
+    result = run(CMD, "keep", "Book.txt", "--copies", "compare", cwd=book.root)
+    assert (result.code, result.out) == (1, "")
+    assert result.err == "keep-save: " + HALF.format("Book.txt")
+    assert sorted(p.name for p in book.copies.iterdir()) == ["ms240.docx", "ms241.docx",
+                                                             "notes.txt"]
+
+
+@waiting
+def test_status_says_the_save_cannot_be_read(run, book, monkeypatch):
+    from filetools import facts
+
+    def opening(path, mode="r", **kwargs):
+        handle = open(path, mode, **kwargs)  # noqa: SIM115  (the caller closes it)
+        return Unreadable(handle, 0) if path == "Book.txt" else handle
+
+    (book.root / "Book.txt").write_bytes(b"an invented save\n")
+    monkeypatch.setattr(facts, "open", opening, raising=False)
+    result = run(CMD, "status", "Book.txt", "--copies", "compare", cwd=book.root)
+    assert (result.code, result.err) == (1, "keep-save: " + HALF.format("Book.txt"))
+
+
+@waiting
+def test_keep_says_when_the_copy_cannot_be_read_back(run, book, monkeypatch):
+    from filetools import facts
+
+    def opening(path, mode="r", **kwargs):
+        handle = open(path, mode, **kwargs)  # noqa: SIM115  (the caller closes it)
+        return Unreadable(handle, 0) if str(path).endswith(".part") else handle
+
+    monkeypatch.setattr(facts, "open", opening, raising=False)
+    result = run(CMD, *KEEP, cwd=book.root)
+    assert (result.code, result.out) == (1, "")
+    assert result.err == ("keep-save: not kept: the copy in compare could not be read back "
+                          "(input/output error); it was removed. Check that disk, then run "
+                          "again.\n")
+    assert book.unchanged()

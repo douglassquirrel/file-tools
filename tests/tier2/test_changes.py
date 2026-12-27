@@ -477,3 +477,60 @@ def test_names_the_empty_file_it_could_not_remove(run, book, monkeypatch):
     assert result.err == (
         "changes: cannot write in records (input/output error); nothing was recorded. An empty "
         f"file is left at {target}: move it away.\n")
+
+
+waiting = pytest.mark.xfail(strict=True, reason="waiting for the code")
+
+
+def failing(code):
+    def fail(*args, **kwargs):
+        raise OSError(code, os.strerror(code))
+    return fail
+
+
+@waiting
+@pytest.mark.parametrize("name", ["fsync", "link"])
+def test_a_full_disk_at_the_flush_or_the_naming_is_called_that(run, book, monkeypatch, name):
+    import errno
+
+    before = snapshot(book.root)
+    monkeypatch.setattr(os, name, failing(errno.ENOSPC))
+    result = run(CMD, *book.args, "--update", cwd=book.root)
+    assert (result.code, result.out) == (1, "")
+    assert result.err == ("changes: cannot write in records (no space left on device); nothing "
+                          "was recorded. Make room, then run again.\n")
+    assert snapshot(book.root) == before
+
+
+@waiting
+def test_says_when_the_records_folder_cannot_be_flushed(run, book, monkeypatch):
+    import errno
+    import stat
+
+    real = os.fsync
+
+    def folders_fail(descriptor):
+        if stat.S_ISDIR(os.fstat(descriptor).st_mode):
+            failing(errno.EIO)()
+        real(descriptor)
+
+    monkeypatch.setattr(os, "fsync", folders_fail)
+    result = run(CMD, *book.args, "--update", cwd=book.root)
+    target = os.path.join("records", "changes-0001.json")
+    assert (result.code, result.out) == (1, "")
+    assert result.err == (
+        f"changes: {target} is written, but records could not be flushed to disk (input/output "
+        "error): a power cut could still take it away. Check that disk.\n")
+    assert (book.root / target).exists()
+
+
+@waiting
+def test_refuses_a_records_folder_it_may_enter_but_not_list(run, book):
+    os.chmod(book.root / "records", 0o100)
+    try:
+        result = run(CMD, *book.args, cwd=book.root)
+    finally:
+        os.chmod(book.root / "records", 0o755)
+    assert (result.code, result.out) == (1, "")
+    assert result.err == ("changes: cannot read records (permission denied); nothing was "
+                          "written. Check its permissions.\n")

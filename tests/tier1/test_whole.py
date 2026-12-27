@@ -4,6 +4,7 @@ import errno
 import fcntl
 import os
 import signal
+import stat
 
 import pytest
 
@@ -109,17 +110,46 @@ def test_without_hard_links_stops_wait_until_the_name_has_the_file(
     assert signal.SIGTERM not in signal.pthread_sigmask(signal.SIG_BLOCK, [])
 
 
-def test_the_data_is_on_the_disk_before_the_file_gets_its_name(tmp_path, monkeypatch):
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_the_data_is_flushed_before_the_naming_and_the_folder_after_it(tmp_path, monkeypatch):
     target = tmp_path / "numbered"
     real, seen = os.fsync, []
 
     def watching(descriptor):
-        seen.append((os.fstat(descriptor).st_size, target.exists()))
+        seen.append((stat.S_ISDIR(os.fstat(descriptor).st_mode), target.exists()))
         real(descriptor)
 
     monkeypatch.setattr(os, "fsync", watching)
     put(target)
-    assert seen == [(5, False)]
+    assert seen == [(False, False), (True, True)]
+
+
+def folder_flush_answers(monkeypatch, code):
+    real = os.fsync
+
+    def answer(descriptor):
+        if stat.S_ISDIR(os.fstat(descriptor).st_mode):
+            raise OSError(code, os.strerror(code))
+        real(descriptor)
+
+    monkeypatch.setattr(os, "fsync", answer)
+
+
+@pytest.mark.parametrize("code", [errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOTTY,
+                                  errno.EACCES])
+def test_a_folder_that_cannot_be_flushed_is_let_pass(tmp_path, monkeypatch, code):
+    folder_flush_answers(monkeypatch, code)
+    put(tmp_path / "numbered")
+    assert (tmp_path / "numbered").read_bytes() == b"whole"
+
+
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_a_folder_flush_that_fails_is_told(tmp_path, monkeypatch):
+    folder_flush_answers(monkeypatch, errno.EIO)
+    with pytest.raises(OSError) as raised:
+        put(tmp_path / "numbered")
+    assert raised.value.filename == str(tmp_path / "numbered")
+    assert list(tmp_path.iterdir()) == [tmp_path / "numbered"]
 
 
 def test_a_part_file_that_cannot_be_tidied_does_not_undo_the_success(tmp_path, monkeypatch):
