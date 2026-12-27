@@ -55,12 +55,11 @@ def test_failed_write_never_publishes(tmp_path):
 
 @pytest.fixture
 def no_links(monkeypatch):
-    """What an exFAT disk answers: no hard links, and no exclusive rename either."""
+    """What an exFAT disk answers: no hard links."""
     def unsupported(*args):
         raise OSError(errno.ENOTSUP, "operation not supported")
 
     monkeypatch.setattr(os, "link", unsupported)
-    monkeypatch.setattr("filetools.whole._rename_exclusive", unsupported, raising=False)
 
 
 def put(target, data=b"whole"):
@@ -70,8 +69,17 @@ def put(target, data=b"whole"):
         out.write(data)
 
 
-def test_publishes_on_a_disk_without_hard_links_or_exclusive_rename(tmp_path, no_links):
+def test_publishes_on_a_disk_without_hard_links_by_renaming_onto_an_empty_file(
+        tmp_path, no_links, monkeypatch):
+    real, onto = os.replace, []
+
+    def watching(one, other):
+        onto.append(os.path.getsize(other))
+        real(one, other)
+
+    monkeypatch.setattr(os, "replace", watching)
     put(tmp_path / "numbered")
+    assert onto == [0]
     assert (tmp_path / "numbered").read_bytes() == b"whole"
     assert list(tmp_path.iterdir()) == [tmp_path / "numbered"]
 

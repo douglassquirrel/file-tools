@@ -131,8 +131,8 @@ writes one new file, the next copy, and never writes over, moves, renames or del
 anything that was already in DIR. The copy is written under a hidden `.filetools-….part` name; only
 when it is whole, checked and on the disk does it get its numbered name, and only if that name is
 free; then the folder is flushed to disk too, so that a power cut does not take the name away (a
-disk that cannot flush a folder writes it in its own time). If FILE changes while `keep` works, nothing is kept: run it again. A run that is stopped may
-leave the hidden part file, which later runs ignore and you may delete. On a disk without hard
+disk that cannot flush a folder writes it in its own time). If FILE changes while `keep` works,
+nothing is kept: run it again. A run that is stopped may leave the hidden part file, which later runs ignore and you may delete. On a disk without hard
 links (exFAT, many external drives) there is one instant in which a `kill -9`, a power cut or a
 drive that drops out can leave an **empty** file under the numbered name. `status` and `keep` call
 a last copy of 0 bytes `EMPTY: 0 bytes, no copy` (with `--json`, `last_copy_empty` is `true`), and
@@ -224,7 +224,8 @@ that starts with `-` goes after `--`, as with any command (`measure lines -- -no
 - **`count DIR`**: the regular files directly in DIR. Names starting with `.` are left out unless
   `--hidden`; `--recursive` counts in subfolders too (not hidden ones, unless `--hidden`); symbolic
   links are not counted. `--pattern` matches each file's name with shell wildcards, case-sensitive.
-  A file or subfolder that goes while the count runs is passed over. If a folder cannot be read, `count` names it on stderr, still prints what it could count, and
+  A file or subfolder that goes while the count runs is passed over.
+  If a folder cannot be read, `count` names it on stderr, still prints what it could count, and
   exits 1 (with `--json`, an `errors` list is added).
   **`--newer-than`** also counts the files changed strictly after a time: the modification time of a
   file or folder that exists by that name (compared to the nanosecond), or a UTC time,
