@@ -11,8 +11,10 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from filetools.copies import last_copy, next_copy
 from filetools.facts import (
+    ReadFailed,
     arrival,
     arrival_problem,
+    blocks,
     core_properties,
     is_office,
     local_time,
@@ -21,7 +23,7 @@ from filetools.facts import (
     thousands,
     zip_arrival,
 )
-from filetools.whole import EmptyLeft, whole
+from filetools.whole import DENIED, EmptyLeft, Unsettled, whole, write_advice
 
 
 def gather(file, copies, prefix, start, source=None):
@@ -32,7 +34,7 @@ def gather(file, copies, prefix, start, source=None):
     else:
         info = os.fstat(source.fileno())
         source.seek(0)
-        digest = sha256_stream(source)
+        digest = sha256_stream(source, file)
     props = core_properties(file, source) or {}
     ext = os.path.splitext(file)[1]
     with os.scandir(copies) as entries:
@@ -53,6 +55,7 @@ def gather(file, copies, prefix, start, source=None):
         "last_copy": last_path,
         "identical_to_last": (sha256_of(last_path) == digest) if last_path else None,
         "last_copy_empty": (last_info.st_size == 0) if last_path else None,
+        "last_copy_same_file": os.path.samestat(info, last_info) if last_path else None,
         "next_copy": os.path.join(copies, next_copy(last, prefix, ext, start)),
     }
 
@@ -84,6 +87,9 @@ def text_report(facts, zone):
         lines.append("last copy:   none")
     elif facts["last_copy_empty"]:
         lines.append(f"last copy:   {facts['last_copy']} (EMPTY: 0 bytes, no copy)")
+    elif facts["last_copy_same_file"]:
+        lines.append(f"last copy:   {facts['last_copy']} (the same file as this one: no second "
+                     "copy)")
     elif facts["identical_to_last"]:
         lines.append(f"last copy:   {facts['last_copy']} (identical: this file is already kept)")
     else:
@@ -115,7 +121,7 @@ def copy_new(source, part):
     """Copy the open save SOURCE, from its start, into the part file PART."""
     source.seek(0)
     with open(part, "wb") as out:
-        out.writelines(iter(lambda: source.read(1 << 20), b""))
+        out.writelines(blocks(source, getattr(source, "name", "the save")))
 
 
 class Refused(Exception):
@@ -250,19 +256,31 @@ def _keep_save(args):
         raise
 
 
+def _taken(target):
+    """The refusal when something has the next copy's name: a numbered copy that has appeared
+    since the folder was listed (another run's), or something else."""
+    folder, name = os.path.split(target)
+    with os.scandir(folder or ".") as entries:
+        copy = any(e.name == name and e.is_file(follow_symlinks=False) for e in entries)
+    advice = "Run again." if copy else "Move it aside, or keep with another --prefix."
+    return f"not kept: {target} already exists; nothing was written over. {advice}"
+
+
 def _keep(args, facts, source, state):
     file, target = args.file, facts["next_copy"]
     if args.check_sha and not facts["sha256"].startswith(args.check_sha.lower()):
         raise Refused(f"not kept: {file}'s SHA-256 is {facts['sha256_short']}…, which does not "
                       f"start with {args.check_sha}; it may have changed since it was checked. "
                       "Check it again.")
+    if facts["last_copy_same_file"]:
+        raise Refused(f"not kept: {file} and the last copy, {facts['last_copy']}, are the same "
+                      "file, so there is no second copy. Keep into another folder (--copies) or "
+                      "with another --prefix.")
     if facts["identical_to_last"]:
         raise Refused(f"not kept: {file} is identical to the last copy, {facts['last_copy']}; "
                       "there is nothing new to keep.")
-    exists = (f"not kept: {target} already exists; nothing was written over. Move it aside, "
-              "or keep with another --prefix.")
     if os.path.lexists(target):
-        raise Refused(exists)
+        raise Refused(_taken(target))
     try:
         with whole(target) as part:
             copy_new(source, part)
@@ -273,16 +291,26 @@ def _keep(args, facts, source, state):
                               "while being copied?); the copy was removed. Try again.")
     except FileExistsError:
         _check_save(file, state, source)
-        raise Refused(exists) from None
+        raise Refused(_taken(target)) from None
     except EmptyLeft as problem:
         raise Refused(f"not kept: cannot write in {args.copies} "
                       f"({os.strerror(problem.errno).lower()}). An empty file is left at "
                       f"{target}: it is no copy; move it away.") from None
+    except Unsettled as problem:
+        raise Refused(f"{target} is written and checked, but {args.copies} could not be flushed "
+                      f"to disk ({os.strerror(problem.errno).lower()}): a power cut could still "
+                      "take it away. Check that disk.") from None
+    except ReadFailed as problem:
+        if problem.filename == file:
+            raise  # the save: main() says what could not be read
+        _check_save(file, state, source)
+        raise Refused(f"not kept: the copy in {args.copies} could not be read back "
+                      f"({os.strerror(problem.errno).lower()}); it was removed. Check that disk, "
+                      "then run again.") from None
     except OSError as problem:
         _check_save(file, state, source)
         raise Refused(f"not kept: cannot write in {args.copies} "
-                      f"({os.strerror(problem.errno).lower()}). "
-                      "Check the folder's permissions.") from None
+                      f"({os.strerror(problem.errno).lower()}). {write_advice(problem)}") from None
     return target
 
 
@@ -297,9 +325,10 @@ def main(argv=None, clock=None, sleep=None):
                 facts = gather(args.file, args.copies, args.prefix, args.start)
                 kept = None
         except OSError as problem:
-            raise Refused(f"cannot read {problem.filename} "
-                          f"({os.strerror(problem.errno).lower()}). "
-                          "Check its permissions.") from None
+            advice = ("Check its permissions." if problem.errno in DENIED else
+                      "Check that it has arrived whole, and the disk it is on, then run again.")
+            raise Refused(f"cannot read {problem.filename or args.file} "
+                          f"({os.strerror(problem.errno).lower()}). {advice}") from None
     except Refused as refusal:
         print(f"keep-save: {refusal}", file=sys.stderr)
         return 1

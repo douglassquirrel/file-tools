@@ -479,7 +479,6 @@ def test_names_the_empty_file_it_could_not_remove(run, book, monkeypatch):
         f"file is left at {target}: move it away.\n")
 
 
-waiting = pytest.mark.xfail(strict=True, reason="waiting for the code")
 
 
 def failing(code):
@@ -488,7 +487,6 @@ def failing(code):
     return fail
 
 
-@waiting
 @pytest.mark.parametrize("name", ["fsync", "link"])
 def test_a_full_disk_at_the_flush_or_the_naming_is_called_that(run, book, monkeypatch, name):
     import errno
@@ -502,7 +500,6 @@ def test_a_full_disk_at_the_flush_or_the_naming_is_called_that(run, book, monkey
     assert snapshot(book.root) == before
 
 
-@waiting
 def test_says_when_the_records_folder_cannot_be_flushed(run, book, monkeypatch):
     import errno
     import stat
@@ -524,7 +521,6 @@ def test_says_when_the_records_folder_cannot_be_flushed(run, book, monkeypatch):
     assert (book.root / target).exists()
 
 
-@waiting
 def test_refuses_a_records_folder_it_may_enter_but_not_list(run, book):
     os.chmod(book.root / "records", 0o100)
     try:
@@ -536,7 +532,6 @@ def test_refuses_a_records_folder_it_may_enter_but_not_list(run, book):
                           "written. Check its permissions.\n")
 
 
-@waiting
 def test_names_a_file_it_cannot_read_to_its_end(run, book, monkeypatch):
     import errno
 

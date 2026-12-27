@@ -95,14 +95,30 @@ def core_properties(path, handle=None):
     }
 
 
+class ReadFailed(OSError):
+    """An open file could not be read to its end; filename is the file."""
+
+
+def blocks(handle, path):
+    """The rest of the open file HANDLE, a megabyte at a time; ReadFailed names it PATH."""
+    while True:
+        try:
+            block = handle.read(1 << 20)
+        except OSError as problem:
+            raise ReadFailed(problem.errno, problem.strerror, str(path)) from None
+        if not block:
+            return
+        yield block
+
+
 def sha256_of(path):
     with open(path, "rb") as handle:
-        return sha256_stream(handle)
+        return sha256_stream(handle, path)
 
 
-def sha256_stream(handle):
+def sha256_stream(handle, path):
     digest = hashlib.sha256()
-    for block in iter(lambda: handle.read(1 << 20), b""):
+    for block in blocks(handle, path):
         digest.update(block)
     return digest.hexdigest()
 

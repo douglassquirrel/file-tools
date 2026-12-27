@@ -148,8 +148,13 @@ def _arguments(argv, now):
 
 def _files_in(folder, pattern, recursive, hidden, onerror):
     """The lstat of each file to count in FOLDER; ONERROR is told of a folder that cannot be
-    read."""
-    for root, dirs, files in os.walk(folder, onerror=onerror):
+    read. A subfolder that goes while the count runs is passed over, as a file is."""
+    def unreadable(problem):
+        gone = isinstance(problem, (FileNotFoundError, NotADirectoryError))
+        if not (gone and problem.filename != folder):
+            onerror(problem)
+
+    for root, dirs, files in os.walk(folder, onerror=unreadable):
         if not hidden:
             dirs[:] = [name for name in dirs if not name.startswith(".")]
         for name in files:

@@ -12,7 +12,7 @@ import unicodedata
 from datetime import datetime, timezone
 
 from filetools.facts import sha256_of
-from filetools.whole import EmptyLeft, whole
+from filetools.whole import DENIED, EmptyLeft, Unsettled, whole, write_advice
 
 RECORD = re.compile(r"changes-(\d+)\.json")
 
@@ -287,9 +287,13 @@ def _write_record(folder, last, record):
     except EmptyLeft as problem:
         raise Refused(f"cannot write in {folder} ({os.strerror(problem.errno).lower()}); nothing "
                       f"was recorded. An empty file is left at {target}: move it away.") from None
+    except Unsettled as problem:
+        raise Refused(f"{target} is written, but {folder} could not be flushed to disk "
+                      f"({os.strerror(problem.errno).lower()}): a power cut could still take it "
+                      "away. Check that disk.") from None
     except OSError as problem:
         raise Refused(f"cannot write in {folder} ({os.strerror(problem.errno).lower()}); nothing "
-                      "was recorded. Check the folder's permissions.") from None
+                      f"was recorded. {write_advice(problem)}") from None
     return target
 
 
@@ -301,11 +305,13 @@ def main(argv=None, now=None):
         try:
             names = _look_at_names(args.name)
             folders = _look_at_folders(args.folder, args.glob, args.key)
+            last = last_record(os.listdir(args.records))
         except OSError as problem:
+            advice = ("Check its permissions." if problem.errno in DENIED else
+                      "Check the disk it is on, then run again.")
             raise Refused(f"cannot read {problem.filename} "
                           f"({os.strerror(problem.errno).lower()}); nothing was written. "
-                          "Check its permissions.") from None
-        last = last_record(os.listdir(args.records))
+                          f"{advice}") from None
         record = _read_record(os.path.join(args.records, last)) if last else None
         result = compare(record, names, folders)
         recorded = None

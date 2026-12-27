@@ -110,7 +110,6 @@ def test_without_hard_links_stops_wait_until_the_name_has_the_file(
     assert signal.SIGTERM not in signal.pthread_sigmask(signal.SIG_BLOCK, [])
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_the_data_is_flushed_before_the_naming_and_the_folder_after_it(tmp_path, monkeypatch):
     target = tmp_path / "numbered"
     real, seen = os.fsync, []
@@ -143,7 +142,6 @@ def test_a_folder_that_cannot_be_flushed_is_let_pass(tmp_path, monkeypatch, code
     assert (tmp_path / "numbered").read_bytes() == b"whole"
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_a_folder_flush_that_fails_is_told(tmp_path, monkeypatch):
     folder_flush_answers(monkeypatch, errno.EIO)
     with pytest.raises(OSError) as raised:

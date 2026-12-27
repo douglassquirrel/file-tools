@@ -557,11 +557,9 @@ def test_keep_names_the_empty_file_it_could_not_remove(run, book, monkeypatch):
 
 # --- the folder is flushed; the save is not its own copy; a taken name; reading and writing -------
 
-waiting = pytest.mark.xfail(strict=True, reason="waiting for the code")
 KEEP = ("keep", "Book.docx", "--copies", "compare")
 
 
-@waiting
 def test_keep_does_not_say_kept_when_the_folder_cannot_be_flushed(run, book, monkeypatch):
     real = os.fsync
 
@@ -583,7 +581,6 @@ SAME = ("keep-save: not kept: {} and the last copy, {}, are the same file, so th
         "copy. Keep into another folder (--copies) or with another --prefix.\n")
 
 
-@waiting
 def test_keep_refuses_when_the_last_copy_is_a_hard_link_to_the_save(run, book):
     os.link(book.save, book.copies / "ms242.docx")
     before = snapshot(book.root)
@@ -593,7 +590,6 @@ def test_keep_refuses_when_the_last_copy_is_a_hard_link_to_the_save(run, book):
     assert snapshot(book.root) == before
 
 
-@waiting
 def test_keep_refuses_a_save_that_lies_in_the_copies_folder_as_the_last_copy(run, book):
     result = run(CMD, "keep", "compare/ms241.docx", "--copies", "compare", cwd=book.root)
     assert (result.code, result.out) == (1, "")
@@ -601,7 +597,6 @@ def test_keep_refuses_a_save_that_lies_in_the_copies_folder_as_the_last_copy(run
     assert book.unchanged()
 
 
-@waiting
 def test_status_says_when_the_last_copy_is_the_save_itself(run, book):
     def status(*more):
         return run(CMD, "status", "Book.docx", "--copies", "compare", *more, cwd=book.root).out
@@ -617,7 +612,6 @@ TAKEN = ("keep-save: not kept: compare/ms242.docx already exists; nothing was wr
          "Run again.\n")
 
 
-@waiting
 def test_keep_says_run_again_when_another_run_took_the_name(run, book, monkeypatch):
     gather = keep_save.gather
 
@@ -632,7 +626,6 @@ def test_keep_says_run_again_when_another_run_took_the_name(run, book, monkeypat
     assert (book.copies / "ms242.docx").read_bytes() == b"theirs"
 
 
-@waiting
 def test_keep_says_run_again_when_the_name_is_taken_during_the_copy(run, book, monkeypatch):
     copy = keep_save.copy_new
 
@@ -665,7 +658,6 @@ FULL = ("keep-save: not kept: cannot write in compare (no space left on device).
         "run again.\n")
 
 
-@waiting
 @pytest.mark.parametrize("module, name", [(keep_save, "copy_new"), (os, "fsync"), (os, "link")])
 def test_keep_calls_a_full_disk_a_full_disk(run, book, monkeypatch, module, name):
     monkeypatch.setattr(module, name, failing(errno.ENOSPC))
@@ -674,7 +666,6 @@ def test_keep_calls_a_full_disk_a_full_disk(run, book, monkeypatch, module, name
     assert book.unchanged()
 
 
-@waiting
 def test_keep_does_not_blame_permissions_for_a_failing_disk(run, book, monkeypatch):
     monkeypatch.setattr(keep_save, "copy_new", failing(errno.EIO))
     result = run(CMD, *KEEP, cwd=book.root)
@@ -711,7 +702,6 @@ HALF = ("cannot read {} (input/output error). Check that it has arrived whole, a
         "on, then run again.\n")
 
 
-@waiting
 @pytest.mark.parametrize("first_bad", [1, 2], ids=["while-checked", "while-copied"])
 def test_keep_says_the_save_cannot_be_read(run, book, monkeypatch, first_bad):
     (book.root / "Book.txt").write_bytes(b"an invented save\n")
@@ -728,7 +718,6 @@ def test_keep_says_the_save_cannot_be_read(run, book, monkeypatch, first_bad):
                                                              "notes.txt"]
 
 
-@waiting
 def test_status_says_the_save_cannot_be_read(run, book, monkeypatch):
     from filetools import facts
 
@@ -742,7 +731,6 @@ def test_status_says_the_save_cannot_be_read(run, book, monkeypatch):
     assert (result.code, result.err) == (1, "keep-save: " + HALF.format("Book.txt"))
 
 
-@waiting
 def test_keep_says_when_the_copy_cannot_be_read_back(run, book, monkeypatch):
     from filetools import facts
 

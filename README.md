@@ -117,16 +117,21 @@ With `--json`:
 
 ```
 $ keep-save status Book.docx --copies compare --json
-{"file": "Book.docx", "sha256": "997b546cc6707227598f9d610609b90a202a7df5f620d80b5721611dd6adad1c", "sha256_short": "997b546c", "size": 675, "file_time": "2026-11-14T10:05:20+00:00", "office": true, "revision": "3", "modified": "2026-11-14T10:05:00+00:00", "modified_by": "Ada Example", "last_copy": "compare/ms03.docx", "identical_to_last": true, "last_copy_empty": false, "next_copy": "compare/ms04.docx", "arrived": true, "zone": "Europe/London"}
+{"file": "Book.docx", "sha256": "997b546cc6707227598f9d610609b90a202a7df5f620d80b5721611dd6adad1c", "sha256_short": "997b546c", "size": 675, "file_time": "2026-11-14T10:05:20+00:00", "office": true, "revision": "3", "modified": "2026-11-14T10:05:00+00:00", "modified_by": "Ada Example", "last_copy": "compare/ms03.docx", "identical_to_last": true, "last_copy_empty": false, "last_copy_same_file": false, "next_copy": "compare/ms04.docx", "arrived": true, "zone": "Europe/London"}
 ```
 
 `keep --json` adds `kept` (the copy's path) and `diary` (the line).
+
+**A save is not its own copy.** When the last copy is FILE itself (FILE lies in DIR) or a hard link to
+it, `status` says `the same file as this one: no second copy` (with `--json`, `last_copy_same_file`
+is `true`) and `keep` refuses. Keep into another folder, or with another `--prefix`.
 
 **What it reads and writes.** `status` reads FILE and the copies in DIR and writes nothing. `keep`
 writes one new file, the next copy, and never writes over, moves, renames or deletes FILE or
 anything that was already in DIR. The copy is written under a hidden `.filetools-….part` name; only
 when it is whole, checked and on the disk does it get its numbered name, and only if that name is
-free. If FILE changes while `keep` works, nothing is kept: run it again. A run that is stopped may
+free; then the folder is flushed to disk too, so that a power cut does not take the name away (a
+disk that cannot flush a folder writes it in its own time). If FILE changes while `keep` works, nothing is kept: run it again. A run that is stopped may
 leave the hidden part file, which later runs ignore and you may delete. On a disk without hard
 links (exFAT, many external drives) there is one instant in which a `kill -9`, a power cut or a
 drive that drops out can leave an **empty** file under the numbered name. `status` and `keep` call
@@ -199,7 +204,8 @@ SHA-256). Times are UTC throughout.
 is never read into memory whole), and the last record. With `--update` it writes one new file, the
 next record. It never writes over, moves, renames or deletes anything, the records included. A
 record is written under a hidden `.filetools-….part` name and gets its numbered name only when it is
-whole, as a kept copy does (the same limit on a disk without hard links).
+whole, and the folder is flushed after it, as for a kept copy (the same limit on a disk without hard
+links).
 
 ## Usage: measure
 
@@ -218,7 +224,7 @@ that starts with `-` goes after `--`, as with any command (`measure lines -- -no
 - **`count DIR`**: the regular files directly in DIR. Names starting with `.` are left out unless
   `--hidden`; `--recursive` counts in subfolders too (not hidden ones, unless `--hidden`); symbolic
   links are not counted. `--pattern` matches each file's name with shell wildcards, case-sensitive.
-  If a folder cannot be read, `count` names it on stderr, still prints what it could count, and
+  A file or subfolder that goes while the count runs is passed over. If a folder cannot be read, `count` names it on stderr, still prints what it could count, and
   exits 1 (with `--json`, an `errors` list is added).
   **`--newer-than`** also counts the files changed strictly after a time: the modification time of a
   file or folder that exists by that name (compared to the nanosecond), or a UTC time,
@@ -278,11 +284,18 @@ bad arguments; nothing was read. Every message goes to stderr, starting `keep-sa
 | `not kept: Book.docx is identical to the last copy, compare/ms241.docx; there is nothing new to keep.` | This save is already kept. |
 | `not kept: Book.docx's SHA-256 is 1a2b3c4d…, which does not start with 9f8e7d6c; it may have changed since it was checked. Check it again.` | A newer save has arrived. Check that one, then keep it with its own hash. |
 | `not kept: compare/ms242.docx already exists; nothing was written over. Move it aside, or keep with another --prefix.` | Something that is not a copy has the next copy's name (a folder, say). |
+| `not kept: compare/ms242.docx already exists; nothing was written over. Run again.` | Another run kept a copy under that name meanwhile. |
+| `not kept: Book.docx and the last copy, compare/ms241.docx, are the same file, so there is no second copy. Keep into another folder (--copies) or with another --prefix.` | The save lies in the copies folder, or is hard linked there. Keep a real second copy. |
 | `not kept: cannot write in compare (permission denied). Check the folder's permissions.` | Make the folder writable, or keep somewhere else. |
+| `not kept: cannot write in compare (no space left on device). Make room, then run again.` | Free some space. |
+| `not kept: cannot write in compare (input/output error). Check that disk, then run again.` | The disk or drive is failing or gone. Any other failure to write reads like this, with its own reason. |
+| `compare/ms242.docx is written and checked, but compare could not be flushed to disk (input/output error): a power cut could still take it away. Check that disk.` | The copy is there but not safe yet. Check the disk, and keep a copy elsewhere if it is failing. |
+| `not kept: the copy in compare could not be read back (input/output error); it was removed. Check that disk, then run again.` | The copies' disk is failing. |
 | `not kept: cannot write in compare (input/output error). An empty file is left at compare/ms242.docx: it is no copy; move it away.` | The drive failed as the copy was being named. Look at the drive, move the empty file away and run again. |
 | `not kept: the copy compare/ms242.docx did not match Book.docx (did it change while being copied?); the copy was removed. Try again.` | The file changed during the copy. Check it again. |
 | `not kept: Book.docx changed while it was being checked. Run again.` | The file was saved, replaced or removed while `keep` worked. Run it again. |
 | `cannot read Book.docx (permission denied). Check its permissions.` | Make the file readable. |
+| `cannot read Book.docx (input/output error). Check that it has arrived whole, and the disk it is on, then run again.` | The file could not be read to its end. |
 | `the copies folder compare is not a folder`, `--prefix must not be empty`, `--prefix must not contain /`, `--start must be 0 or more`, `--wait must be 0 or more seconds`, `--tz Mars/Olympus is not a time zone`, `--check-sha must be 1 to 64 hexadecimal characters` (exit 2) | Correct the command line. |
 
 **`changes`.** Exit **0**: nothing changed. Exit **3**: something changed, is new or is gone (a first
@@ -300,6 +313,9 @@ Every message goes to stderr, starting `changes:`.
 | `records/changes-0005.json already exists; nothing was written over. Run again.` | Another run wrote a record at the same moment. |
 | `cannot write in records (permission denied); nothing was recorded. Check the folder's permissions.` | Make the records folder writable. |
 | `cannot write records/changes-0005.json (no space left on device); nothing was recorded.` | Make room, then run again. |
+| `cannot write in records (no space left on device); nothing was recorded. Make room, then run again.` (or `… Check that disk, then run again.`) | As it says. |
+| `records/changes-0005.json is written, but records could not be flushed to disk (input/output error): a power cut could still take it away. Check that disk.` | The record is there but not safe yet. |
+| `cannot read Book.docx (input/output error); nothing was written. Check the disk it is on, then run again.` | The file could not be read to its end. |
 | `cannot write in records (input/output error); nothing was recorded. An empty file is left at records/changes-0005.json: move it away.` | The drive failed as the record was being named (a disk without hard links). Look at the drive, move the empty file away and run again. |
 | `--records nowhere is not a folder`, `give at least one --name or --folder`, `'Book.docx' is not LABEL=PATH`, `the label ms is used twice`, `each --folder needs one --glob and one --key, in the same order`, `--glob sub/*.md must not contain /`, `--key ^(fc- is not a regular expression`, `--key ^fc-\d+ has no group: put the part that names a file in ( )` (exit 2) | Correct the command line. |
 
@@ -332,7 +348,7 @@ command as it is typed, in-process (`run`), as the real script in a fresh Python
 the clock injected (`call`: for `keep-save --wait`, the time `changes` records, and `measure`'s
 "today"). The one outside program, `ffprobe`, is replaced by a stand-in, `tests/stubs/ffprobe`, a
 `/bin/sh` script linked onto PATH, which answers as the real one was seen to and logs what it was
-asked; the suite checks at its end that it was not changed. Coverage: **99%** (317 tests, 26
+asked; the suite checks at its end that it was not changed. Coverage: **99%** (350 tests, 27
 December 2026). The whole suite runs in a few seconds, with no slow tests.
 
 **Tier 3, by hand, read-only.** On a real save and its copies folder: run `keep-save status` there
@@ -376,6 +392,12 @@ ffprobe's reasons; on a real book's 421 tickets, its manuscript and one ticket, 
   `keep` refuses if the save changes while it works, and no longer counts a symbolic link as a copy.
   `changes` refuses, rather than calling files GONE, when it cannot look into a folder. `measure
   count` exits 1 and names a folder it cannot read, and `--newer-than FILE` no longer counts FILE.
+- 27 December 2026: eight mends. `keep-save` names a 0-byte last copy as `EMPTY` and no copy, refuses
+  when the last copy is the save itself (new `--json` names: `last_copy_empty`,
+  `last_copy_same_file`), says `Run again` when another run took the name, and tells a full or
+  failing disk from a permission fault. It and `changes` flush the folder after naming a file.
+  `changes` no longer fails with a traceback on a records folder it may not list; `measure count
+  --recursive` passes over a subfolder that goes while it runs.
 
 ## Contributing
 

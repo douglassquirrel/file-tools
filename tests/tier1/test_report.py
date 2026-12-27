@@ -39,7 +39,6 @@ def folder(tmp_path, *names, content=b"old"):
     return copies
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_gathers_the_facts_of_an_office_file_and_its_copies(tmp_path):
     path = save(tmp_path / "Book.docx")
     copies = folder(tmp_path, "ms240.docx", "ms241.docx", "notes.txt")
@@ -159,7 +158,6 @@ def test_the_diary_line_for_a_plain_file_uses_its_own_time_and_has_no_revision(t
         "Kept as `c/v1.txt`.")
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_the_json_report_carries_every_fact_with_times_in_the_zone(tmp_path):
     path = save(tmp_path / "Book.docx")
     copies = folder(tmp_path, "ms241.docx")

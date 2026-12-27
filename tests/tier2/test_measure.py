@@ -440,7 +440,6 @@ def test_count_passes_over_a_file_that_goes_while_it_counts(run, recordings, mon
     assert (result.code, result.out, result.err) == (0, "3 files in takes\n", "")
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_count_passes_over_a_subfolder_that_goes_while_it_runs(run, recordings, monkeypatch):
     real, gone = os.lstat, []
 
@@ -452,4 +451,5 @@ def test_count_passes_over_a_subfolder_that_goes_while_it_runs(run, recordings, 
 
     monkeypatch.setattr(os, "lstat", going)
     result = run(CMD, "count", "takes", "--recursive", cwd=recordings.parent)
-    assert (result.code, result.out, result.err) == (0, "3 files in takes\n", "")
+    # the four takes and notes at the top; the one in old/ went before it was reached
+    assert (result.code, result.out, result.err) == (0, "4 files in takes\n", "")
