@@ -136,7 +136,8 @@ nothing is kept: run it again. A run that is stopped may leave the hidden part f
 links (exFAT, many external drives) there is one instant in which a `kill -9`, a power cut or a
 drive that drops out can leave an **empty** file under the numbered name. `status` and `keep` call
 a last copy of 0 bytes `EMPTY: 0 bytes, no copy` (with `--json`, `last_copy_empty` is `true`), and
-`keep` goes on to the next number.
+`keep` goes on to the next number. It compares the save with that empty file alone, so a save
+identical to the whole copy before it is kept once more.
 
 ## Usage: changes
 
