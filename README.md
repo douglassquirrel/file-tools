@@ -243,7 +243,7 @@ that starts with `-` goes after `--`, as with any command (`measure lines -- -no
   tenth. Each file gets `--timeout` seconds (default 30).
 - **`lines FILE ...`**: the number of lines, counting a last line with no newline (`wc -l` does not).
 - **`words FILE ...`**: the number of words, separated by any white space, the text read as UTF-8
-  (bytes that are not UTF-8 are read as a replacement character, so a count always comes).
+  (bytes that are not UTF-8 are read as a replacement character, so a count of a text file always comes).
 - **Office files:** `lines` and `words` leave out a Word, PowerPoint or Excel file (`.docx .docm
   .dotx .dotm .pptx .pptm .potx .xlsx .xlsm .xltx`, known by the name's ending, any case): it is a
   zip with the text inside, so a count of its bytes means nothing. `count`, `size` and `length`

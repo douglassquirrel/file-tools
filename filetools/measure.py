@@ -266,7 +266,8 @@ def _text(counter, key):
         if os.path.isdir(path):
             raise LeftOut("it is a folder (only size measures a folder)")
         if is_office(path):
-            with open(path, "rb"):  # one that is missing or unreadable is said to be that
+            # Let missing files and permission errors keep their usual reasons.
+            with open(path, "rb"):
                 pass
             raise LeftOut("it is an Office file, whose text is inside a zip (save it as plain "
                           "text to count it)")

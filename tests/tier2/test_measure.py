@@ -361,13 +361,14 @@ def test_words_json_gives_the_same_numbers(run, texts):
 
 OFFICE = ["Book.docx", "b.docm", "c.dotx", "d.dotm", "Deck.PPTX", "f.pptm", "g.potx", "h.xlsx",
           "i.XlSm", "j.xltx"]
-OFFICE_REASON = "it is an Office file, whose text is inside a zip (save it as plain text to count it)"
+OFFICE_REASON = ("it is an Office file, whose text is inside a zip "
+                 "(save it as plain text to count it)")
 
 
 @pytest.mark.parametrize("verb, count", [("lines", 2), ("words", 3)])
 def test_lines_and_words_leave_out_each_kind_of_office_file(run, texts, verb, count):
     for name in OFFICE:
-        make_docx(texts / name)
+        (texts / name).write_bytes(b"no zip: the name alone decides\n")
     result = measured(run, texts, verb, *OFFICE, "plain.txt")
     assert result.code == 1
     assert result.err.splitlines() == [f"measure: {name}: {OFFICE_REASON}; left out."
