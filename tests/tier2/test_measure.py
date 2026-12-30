@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 import pytest
 
 from filetools import measure
-from tests.tier2.conftest import snapshot
+from tests.tier2.conftest import make_docx, snapshot
 
 CMD = "measure"
 NOW = datetime(2026, 11, 28, 7, 30, tzinfo=timezone.utc)
@@ -355,6 +355,77 @@ def test_words_json_gives_the_same_numbers(run, texts):
     assert data == {"verb": "words", "items": [{"path": "plain.txt", "words": 3},
                                                {"path": NFD, "words": 4}],
                     "total": 7, "errors": []}
+
+
+# --- 5: an Office file is a zip, so lines and words leave it out ----------------------------------
+
+OFFICE = ["Book.docx", "b.docm", "c.dotx", "d.dotm", "Deck.PPTX", "f.pptm", "g.potx", "h.xlsx",
+          "i.XlSm", "j.xltx"]
+OFFICE_REASON = "it is an Office file, whose text is inside a zip (save it as plain text to count it)"
+
+
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+@pytest.mark.parametrize("verb, count", [("lines", 2), ("words", 3)])
+def test_lines_and_words_leave_out_each_kind_of_office_file(run, texts, verb, count):
+    for name in OFFICE:
+        make_docx(texts / name)
+    result = measured(run, texts, verb, *OFFICE, "plain.txt")
+    assert result.code == 1
+    assert result.err.splitlines() == [f"measure: {name}: {OFFICE_REASON}; left out."
+                                       for name in OFFICE]
+    assert result.out.splitlines() == [f"{count}  plain.txt", f"{count}  total"]
+
+
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_words_json_puts_an_office_file_among_the_errors(run, texts):
+    odd = 'Café "$HOME".docx'
+    make_docx(texts / odd)
+    result = measured(run, texts, "words", odd, "plain.txt", "--json")
+    assert result.code == 1
+    assert json.loads(result.out) == {"verb": "words",
+                                      "items": [{"path": "plain.txt", "words": 3}], "total": 3,
+                                      "errors": [{"path": odd, "error": OFFICE_REASON}]}
+
+
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_help_says_lines_and_words_leave_out_an_office_file(script):
+    assert "lines and words leave out an Office file" in script(CMD, "--help").out
+
+
+@pytest.mark.parametrize("verb", ["lines", "words"])
+def test_an_office_name_keeps_the_reason_for_what_cannot_be_opened(run, texts, verb):
+    (texts / "folder.docx").mkdir()
+    make_docx(texts / "locked.docx")
+    os.chmod(texts / "locked.docx", 0)
+    try:
+        result = run(CMD, verb, "gone.docx", "locked.docx", "folder.docx", cwd=texts)
+    finally:
+        os.chmod(texts / "locked.docx", 0o644)
+    assert (result.code, result.out) == (1, "0  total\n")
+    assert result.err.splitlines() == [
+        "measure: gone.docx: it does not exist; left out.",
+        "measure: locked.docx: it cannot be read (permission denied); left out.",
+        "measure: folder.docx: it is a folder (only size measures a folder); left out.",
+    ]
+
+
+@pytest.mark.parametrize("verb, each, total", [("lines", 1, 4), ("words", 2, 8)])
+def test_lines_and_words_count_a_name_that_only_resembles_an_office_one(run, tmp_path, verb, each,
+                                                                        total):
+    names = ["notes.docx.txt", "docx", "old.zip", "Book.doc"]
+    for name in names:
+        (tmp_path / name).write_bytes(b"one two\n")
+    result = measured(run, tmp_path, verb, *names)
+    assert (result.code, result.err) == (0, "")
+    assert result.out.splitlines() == [f"{each}  {name}" for name in names] + [f"{total}  total"]
+
+
+def test_count_size_and_length_take_an_office_name_as_any_other(run, tmp_path, ffprobe):
+    (tmp_path / "take.docx").write_bytes(b"2.500000\n")
+    assert measured(run, tmp_path, "count", ".").out == "1 file in .\n"
+    assert measured(run, tmp_path, "size", "take.docx").out.splitlines()[0] == "9 bytes  take.docx"
+    length = measured(run, tmp_path, "length", "take.docx")
+    assert (length.code, length.out.splitlines()[0]) == (0, "0:00:02.5  take.docx")
 
 
 # --- 4, 6: length ---------------------------------------------------------------------------------
