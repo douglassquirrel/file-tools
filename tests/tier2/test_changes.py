@@ -285,7 +285,6 @@ def test_refuses_a_name_it_cannot_read(run, book):
     assert snapshot(book.root) == before
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_refuses_a_name_in_a_folder_it_cannot_enter(run, book):
     tasks = book.root / "tasks"
     before = snapshot(book.root)

@@ -194,7 +194,13 @@ class Refused(Exception):
 def _look_at_names(names):
     found = []
     for label, path in names:
-        if not os.path.isfile(path):
+        try:
+            regular = stat.S_ISREG(os.stat(path).st_mode)
+        except OSError as problem:
+            if problem.errno not in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP, errno.ENAMETOOLONG):
+                raise
+            regular = False
+        if not regular:
             raise Refused(f"the {label} file {path} is not there (or is not a file); "
                           "nothing was written. Check the path.")
         found.append((label, path, sha256_of(path)))

@@ -400,6 +400,8 @@ ffprobe's reasons; on a real book's 421 tickets, its manuscript and one ticket, 
   failing disk from a permission fault. It and `changes` flush the folder after naming a file.
   `changes` no longer fails with a traceback on a records folder it may not list; `measure count
   --recursive` passes over a subfolder that goes while it runs.
+- 30 December 2026: When a folder's permissions prevent `changes` from reaching a `--name` file,
+  it now says `cannot read` and gives the reason. It used to say the file was missing.
 
 ## Contributing
 
