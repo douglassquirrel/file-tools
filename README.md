@@ -245,10 +245,13 @@ that starts with `-` goes after `--`, as with any command (`measure lines -- -no
 - **`lines FILE ...`**: the number of lines, counting a last line with no newline (`wc -l` does not).
 - **`words FILE ...`**: the number of words, separated by any white space, the text read as UTF-8
   (bytes that are not UTF-8 are read as a replacement character, so a count of a text file always comes).
-- **Office files:** `lines` and `words` leave out a Word, PowerPoint or Excel file (`.docx .docm
-  .dotx .dotm .pptx .pptm .potx .xlsx .xlsm .xltx`, known by the name's ending, any case): it is a
-  zip with the text inside, so a count of its bytes means nothing. `count`, `size` and `length`
-  take it as any other file.
+- **Office files and zip archives.** `lines` and `words` leave out Word, PowerPoint and Excel
+  files by name, even when password protection hides the zip. The extensions are
+  `.docx .docm .dotx .dotm .pptx .pptm .potx .ppsx .ppsm .potm .xlsx .xlsm .xltx .xltm .xlsb`
+  in any case. Under any name, the commands also leave out regular files that start with
+  the four bytes `PK\x03\x04` or have a recognised zip end record. This catches incomplete
+  downloads that retain the header and programs with a zip at the end. A plain text file
+  called `old.zip` still counts. `count`, `size` and `length` take these files as any other file.
 
 On invented files (two tones, a note, a hidden file, an older take in a subfolder):
 
@@ -343,6 +346,10 @@ left out of the total; the rest are measured), or `ffprobe` is missing. Exit **2
 | `notes.txt: it cannot be read (permission denied); left out.` / `box: box/sub cannot be read (permission denied); left out.` | Make it readable. |
 | `box: it is a folder (only size measures a folder); left out.` | Give its files, or use `size`. |
 | `Book.docx: it is an Office file, whose text is inside a zip (save it as plain text to count it); left out.` | Save or export a plain-text copy (CSV for a spreadsheet) and count that. |
+| `bundle.zip: it is a zip archive (extract the text files or export the document as plain text, then count those files); left out.` | For a document, count a plain-text export. For a collection of text files, unzip it and count the files you want. |
+| `show.ppsx: it has an Office file extension (save it as plain text to count it); left out.` | Open the file in its application and count a plain-text export. |
+| `download: it starts with a zip header (finish the download if needed, then extract the text files or export the document as plain text); left out.` | Check that the download finished before extracting or exporting the text. |
+| `program: it is, or ends with, a zip archive (extract the text files or export the document as plain text, then count those files); left out.` | Count the source files separately. |
 | `take.wav: ffprobe could not read it (take.wav: Invalid data found when processing input); left out.` | It is not audio or video, or it is damaged or still arriving. |
 | `still.png: ffprobe gave no playing time; left out.` | A still image or other file with no duration. |
 | `take.wav: ffprobe took more than 30 seconds; left out.` | Try again, or with a longer `--timeout`. |
@@ -428,6 +435,11 @@ ffprobe's reasons; on a real book's 421 tickets, its manuscript and one ticket, 
 - 30 December 2026: `keep-save` now counts a `.ppsx`, `.ppsm`, `.potm`, `.xltm`, `.xlsb`, `.odt` or
   `.pages` file as arrived only when it opens as a zip. It used to keep a half-arrived one as a good
   copy: open any copy of these kinds that you kept earlier, to see that it is whole.
+- 30 December 2026: `measure lines` and `measure words` now leave out zip archives under
+  any name, including zipped `.odt`, `.pages` and `.zip` files. They also leave out downloads
+  cut off at the end if they start with a zip header. They refuse `.ppsx`, `.ppsm`, `.potm`,
+  `.xltm` and `.xlsb` files by name. They explain why, total the other files and exit 1.
+  Earlier counts of archive bytes tell you nothing about the text inside.
 
 ## Contributing
 

@@ -372,7 +372,6 @@ def test_text_from_stdin(texts, verb, count, source):
     assert result.stdout == f"{count}  /dev/stdin\n{count}  total\n".encode()
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_leaving_out_a_zip_on_stdin_preserves_its_position(tmp_path):
     path = tmp_path / "bundle.zip"
     with zipfile.ZipFile(path, "w") as archive:
@@ -419,13 +418,11 @@ def test_help_says_lines_and_words_leave_out_an_office_file(script):
     assert "lines and words leave out an Office file" in script(CMD, "--help").out
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_help_describes_zip_detection(script):
     assert "a zip header at the start or a zip end record" in script(CMD, "--help").out
 
 
 @pytest.mark.parametrize("verb, count", [("lines", 2), ("words", 3)])
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_other_office_names_without_zip_content(run, texts, verb, count):
     names = ["show.PpSx", "show.ppsm", "slides.POTM", "sheet.xltm", "book.xlsb"]
     for name in names:
@@ -473,7 +470,6 @@ ZIP_REASON = ("it is a zip archive (extract the text files or export the documen
 
 
 @pytest.mark.parametrize("verb, count", [("lines", 2), ("words", 3)])
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_a_zip_cut_short_under_any_name(run, texts, verb, count):
     partial = texts / "download"
     with zipfile.ZipFile(partial, "w") as archive:
@@ -489,7 +485,6 @@ def test_a_zip_cut_short_under_any_name(run, texts, verb, count):
                                        for name in ("download", "start.odt")]
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_a_program_with_a_zip_at_the_end(run, texts):
     program = texts / "program"
     program.write_bytes(b"#!/usr/bin/env python3\n")
@@ -501,7 +496,6 @@ def test_a_program_with_a_zip_at_the_end(run, texts):
 
 
 @pytest.mark.parametrize("verb, count", [("lines", 2), ("words", 3)])
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_lines_and_words_leave_out_zip_archives_by_content(run, texts, verb, count):
     archives = ["show.ppsx", "show.PPSM", "slides.potm", "sheet.xltm", "book.xlsb",
                 "letter.odt", "draft.pages", "bundle.zip", "renamed"]
@@ -518,7 +512,6 @@ def test_lines_and_words_leave_out_zip_archives_by_content(run, texts, verb, cou
                                        f"{notes + count}  total"]
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_words_json_leaves_out_even_an_empty_zip(run, texts):
     with zipfile.ZipFile(texts / "empty.zip", "w"):
         pass
@@ -529,7 +522,6 @@ def test_words_json_leaves_out_even_an_empty_zip(run, texts):
                                       "errors": [{"path": "empty.zip", "error": ZIP_REASON}]}
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_a_split_zip_does_not_stop_the_count(run, texts):
     # ZIP64 locator on disk 1 of 2, followed by the end of the central directory.
     locator = struct.pack("<4sLQL", b"PK\x06\x07", 1, 0, 2)

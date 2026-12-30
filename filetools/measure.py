@@ -10,6 +10,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import zipfile
 from datetime import datetime, timedelta, timezone
 
 from filetools.facts import is_office
@@ -89,8 +90,9 @@ HELP = """Facts about files, read only, so that nobody needs a loop to get them.
   lines   how many lines each file has (a last line with no newline counts)
   words   how many words each file has
 
-lines and words leave out an Office file (.docx, .pptx, .xlsx and the like): its text is
-inside a zip.
+lines and words leave out an Office file by name (.docx, .pptx, .xlsx, .ppsx, .xlsb and the like).
+They also leave out regular files with a zip header at the start or a zip end record,
+whatever their names.
 
 Each prints one line per item and a total line; --json prints the same numbers as JSON.
 It never writes, moves or deletes anything, so it has no --dry-run.
@@ -260,8 +262,36 @@ def _size(path):
     return result
 
 
+# These names affect text counts only. keep-save uses the rules in facts.py.
+EXTRA_OFFICE = {".ppsx", ".ppsm", ".potm", ".xltm", ".xlsb"}
+
+
+def _check_zip(handle):
+    """Leave out a zip even if its download stopped before the end record."""
+    position = handle.tell()
+    try:
+        handle.seek(0)
+        header = handle.read(4)
+        has_end = zipfile.is_zipfile(handle)
+    except zipfile.BadZipFile:
+        # Python 3.9 recognises a multi-disk zip but raises because it cannot open it.
+        has_end = True
+    finally:
+        # On macOS, opening /dev/stdin again shares this file position.
+        handle.seek(position)
+
+    if has_end:
+        reason = ("it is a zip archive" if header.startswith(b"PK")
+                  else "it is, or ends with, a zip archive")
+        raise LeftOut(f"{reason} (extract the text files or export the document "
+                      "as plain text, then count those files)")
+    if header == b"PK\x03\x04":
+        raise LeftOut("it starts with a zip header (finish the download if needed, then extract "
+                      "the text files or export the document as plain text)")
+
+
 def _text(counter, key):
-    """A measure of one text file by COUNTER, under KEY; a folder or an Office file is left out."""
+    """Measure one text file by COUNTER, leaving out folders, Office files and other zips."""
     def measure_one(path):
         if os.path.isdir(path):
             raise LeftOut("it is a folder (only size measures a folder)")
@@ -271,6 +301,15 @@ def _text(counter, key):
                 pass
             raise LeftOut("it is an Office file, whose text is inside a zip (save it as plain "
                           "text to count it)")
+        extra_office = os.path.splitext(path)[1].lower() in EXTRA_OFFICE
+        # Do not open a pipe twice. Use unbuffered seeks to restore the shared offset.
+        regular = os.path.isfile(path)
+        if regular or extra_office:
+            with open(path, "rb", buffering=0) as handle:
+                if regular and handle.seekable():
+                    _check_zip(handle)
+            if extra_office:
+                raise LeftOut("it has an Office file extension (save it as plain text to count it)")
         return {key: counter(path)}
     return measure_one
 
