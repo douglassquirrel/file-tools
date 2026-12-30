@@ -181,6 +181,115 @@ def test_size_names_a_missing_path_measures_the_rest_and_exits_1(run, texts):
                                        "1,247 bytes  total"]
 
 
+def move_during_walk(monkeypatch, source, destination, operation, target, replacement=None):
+    """Move a file or folder just before the walk reaches TARGET."""
+    original = getattr(os, operation)
+
+    def going(path, **kwargs):
+        if path == target:
+            os.rename(source, destination)
+            if replacement is not None:
+                os.rename(replacement, source)
+        return original(path, **kwargs)
+
+    monkeypatch.setattr(os, operation, going)
+
+
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+@pytest.mark.parametrize("operation, target", [("scandir", "box/sub"), ("lstat", "box/sub/b.txt")])
+def test_size_passes_over_a_vanished_subfolder(run, texts, monkeypatch, operation, target):
+    sibling = texts / "box" / ".cache"
+    sibling.mkdir()
+    (sibling / "c.txt").write_bytes(b"abc")
+    move_during_walk(monkeypatch, "box/sub", texts / "moved", operation, target)
+    result = run(CMD, "size", "box", "--json", cwd=texts)
+    assert (result.code, result.err) == (0, "")
+    assert json.loads(result.out) == {
+        "verb": "size", "items": [{"path": "box", "bytes": 1203, "files": 3, "skipped": 1}],
+        "total": 1203, "errors": [],
+    }
+
+
+@pytest.mark.parametrize("operation, target", [
+    pytest.param("scandir", "box/sub",
+                 marks=pytest.mark.xfail(strict=True, reason="waiting for the code")),
+    ("lstat", "box/sub/b.txt"),
+])
+def test_size_leaves_out_a_named_folder_that_goes_mid_walk(run, texts, monkeypatch,
+                                                           operation, target):
+    move_during_walk(monkeypatch, "box", texts / "moved", operation, target)
+    result = run(CMD, "size", "box", "plain.txt", "--json", cwd=texts)
+    assert (result.code, result.err) == (1, "measure: box: it does not exist; left out.\n")
+    assert json.loads(result.out) == {
+        "verb": "size", "items": [{"path": "plain.txt", "bytes": 13}], "total": 13,
+        "errors": [{"path": "box", "error": "it does not exist"}],
+    }
+
+
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_size_leaves_out_a_named_folder_replaced_by_a_file(run, texts, monkeypatch):
+    move_during_walk(monkeypatch, "box", texts / "moved", "scandir", "box/sub",
+                     replacement="empty.txt")
+    result = run(CMD, "size", "box", cwd=texts)
+    assert (result.code, result.out) == (1, "0 bytes  total\n")
+    assert result.err == "measure: box: it is no longer a folder; left out.\n"
+
+
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_size_passes_over_a_vanished_file(run, texts, monkeypatch):
+    move_during_walk(monkeypatch, "box/a.txt", texts / "moved", "lstat", "box/a.txt")
+    result = run(CMD, "size", "box", cwd=texts)
+    assert (result.code, result.err) == (0, "")
+    assert result.out == "234 bytes  box (2 files, 1 skipped)\n234 bytes  total\n"
+
+
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+@pytest.mark.parametrize("flags", [(), ("--json",)])
+def test_size_counts_skipped_files_and_subfolders_per_folder(run, texts, monkeypatch, flags):
+    (texts / "other").mkdir()
+    (texts / "other" / "kept").write_bytes(b"abc")
+    move_during_walk(monkeypatch, "box/a.txt", texts / "moved-file", "lstat", "box/a.txt")
+    move_during_walk(monkeypatch, "box/sub", texts / "moved-sub", "scandir", "box/sub")
+    result = run(CMD, "size", "box", "other", *flags, cwd=texts)
+    assert (result.code, result.err) == (0, "")
+    if "--json" in flags:
+        assert json.loads(result.out) == {
+            "verb": "size",
+            "items": [{"path": "box", "bytes": 200, "files": 1, "skipped": 2},
+                      {"path": "other", "bytes": 3, "files": 1}],
+            "total": 203, "errors": [],
+        }
+    else:
+        assert result.out.splitlines() == [
+            "200 bytes  box (1 file, 2 skipped)", "3 bytes  other (1 file)", "203 bytes  total",
+        ]
+
+
+def test_size_follows_a_named_link_to_a_folder(run, texts):
+    os.symlink("box", texts / "alias")
+    result = measured(run, texts, "size", "alias")
+    assert (result.code, result.err) == (0, "")
+    assert result.out == "1,234 bytes  alias (3 files)\n1,234 bytes  total\n"
+
+
+def test_size_leaves_out_a_named_folder_that_goes_before_the_scan(run, texts, monkeypatch):
+    move_during_walk(monkeypatch, "box", texts / "moved", "scandir", "box")
+    result = run(CMD, "size", "box", "plain.txt", cwd=texts)
+    assert (result.code, result.out) == (1, "13 bytes  plain.txt\n13 bytes  total\n")
+    assert result.err == "measure: box: box cannot be read (no such file or directory); left out.\n"
+
+
+def test_size_leaves_out_a_folder_it_may_list_but_not_enter(run, texts):
+    folder = texts / "box" / "sub"
+    folder.chmod(0o444)
+    try:
+        result = run(CMD, "size", "box", "plain.txt", cwd=texts)
+    finally:
+        folder.chmod(0o755)
+    assert (result.code, result.out) == (1, "13 bytes  plain.txt\n13 bytes  total\n")
+    assert result.err == "measure: box: it cannot be read (permission denied); left out.\n"
+
+
 def test_size_names_a_folder_it_cannot_read_inside(run, texts):
     os.chmod(texts / "box" / "sub", 0)
     try:
