@@ -69,7 +69,6 @@ OTHER_ZIPS = ["show.ppsx", "show.PPSM", "deck.potm", "sheet.xltm", "sheet.xlsb",
               "book.pages"]
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 @pytest.mark.parametrize("name", OTHER_ZIPS)
 def test_zip_check_applies_to_the_other_zip_based_endings(tmp_path, name):
     whole = office(tmp_path / "whole.zip", core=None).read_bytes()

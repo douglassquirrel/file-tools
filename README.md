@@ -78,9 +78,10 @@ keep-save keep   FILE --copies DIR [--prefix ms] [--start N] [--check-sha HEX] [
 ```
 
 - **FILE** is the save. It has **arrived** when it exists, is a regular file, is not empty, and,
-  for a zip-based file (`.docx .docm .dotx .dotm .pptx .pptm .potx .xlsx .xlsm .xltx .zip`, any
-  case), opens as a zip. A download still in progress, or a folder view that lags behind, fails
-  this check.
+  for a zip-based file (`.docx .docm .dotx .dotm .pptx .pptm .potx .xlsx .xlsm .xltx .zip .ppsx
+  .ppsm .potm .xltm .xlsb .odt .pages`, any case), opens as a zip. A download still in progress, or
+  a folder view that lags behind, fails this check. So does an Office file saved with a password,
+  which is not a zip. The facts from `docProps/core.xml` are read from the first eleven only.
 - **`--copies DIR`** (required) is the folder of numbered copies. A copy is a regular file named
   PREFIX, digits, then FILE's extension exactly (`ms241.docx`); anything else there is ignored,
   symbolic links included, though nothing is ever written over one. The **last copy** has the
@@ -424,6 +425,9 @@ ffprobe's reasons; on a real book's 421 tickets, its manuscript and one ticket, 
   file (`.docx`, `.pptx`, `.xlsx` and their kin), say why and exit 1. They used to count the bytes
   of the zip and print a number that meant nothing, with exit 0. Do not rely on an earlier count of
   such a file.
+- 30 December 2026: `keep-save` now counts a `.ppsx`, `.ppsm`, `.potm`, `.xltm`, `.xlsb`, `.odt` or
+  `.pages` file as arrived only when it opens as a zip. It used to keep a half-arrived one as a good
+  copy: open any copy of these kinds that you kept earlier, to see that it is whole.
 
 ## Contributing
 

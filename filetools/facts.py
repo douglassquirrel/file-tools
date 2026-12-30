@@ -11,17 +11,23 @@ from zoneinfo import ZoneInfo
 
 ZIP_BASED = {".docx", ".docm", ".dotx", ".dotm", ".pptx", ".pptm", ".potx",
              ".xlsx", ".xlsm", ".xltx", ".zip"}
+# Zips too, so a save must open as one; no facts are read from these, and measure counts them.
+CHECKED_ONLY = {".ppsx", ".ppsm", ".potm", ".xltm", ".xlsb", ".odt", ".pages"}
 CP = "{http://schemas.openxmlformats.org/package/2006/metadata/core-properties}"
 DCTERMS = "{http://purl.org/dc/terms/}"
 W3CDTF = re.compile(r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)")
 
 
+def _ending(path):
+    return os.path.splitext(str(path))[1].lower()
+
+
 def is_office(path):
-    return os.path.splitext(str(path))[1].lower() in ZIP_BASED - {".zip"}
+    return _ending(path) in ZIP_BASED - {".zip"}
 
 
 def is_zip_based(path):
-    return os.path.splitext(str(path))[1].lower() in ZIP_BASED
+    return _ending(path) in ZIP_BASED
 
 
 def arrival(path):
@@ -45,7 +51,7 @@ def arrival_problem(info):
 
 def zip_arrival(path, handle=None):
     """Check zip completeness, using the open save when given one."""
-    if is_zip_based(path):
+    if is_zip_based(path) or _ending(path) in CHECKED_ONLY:
         try:
             with zipfile.ZipFile(handle if handle is not None else path) as archive:
                 archive.namelist()

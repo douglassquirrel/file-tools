@@ -479,7 +479,6 @@ def test_keep_says_why_a_missing_or_half_file_has_not_arrived(run, book, name, d
     assert not (book.copies / "ms242.docx").exists()
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 @pytest.mark.parametrize("name", ["Half.ppsx", "Half.ODT", "Half.pages"])
 def test_keep_refuses_a_half_arrived_zip_of_another_kind(run, book, name):
     (book.root / name).write_bytes(b"PK")
