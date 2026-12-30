@@ -195,7 +195,6 @@ def move_during_walk(monkeypatch, source, destination, operation, target, replac
     monkeypatch.setattr(os, operation, going)
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 @pytest.mark.parametrize("operation, target", [("scandir", "box/sub"), ("lstat", "box/sub/b.txt")])
 def test_size_passes_over_a_vanished_subfolder(run, texts, monkeypatch, operation, target):
     sibling = texts / "box" / ".cache"
@@ -210,11 +209,7 @@ def test_size_passes_over_a_vanished_subfolder(run, texts, monkeypatch, operatio
     }
 
 
-@pytest.mark.parametrize("operation, target", [
-    pytest.param("scandir", "box/sub",
-                 marks=pytest.mark.xfail(strict=True, reason="waiting for the code")),
-    ("lstat", "box/sub/b.txt"),
-])
+@pytest.mark.parametrize("operation, target", [("scandir", "box/sub"), ("lstat", "box/sub/b.txt")])
 def test_size_leaves_out_a_named_folder_that_goes_mid_walk(run, texts, monkeypatch,
                                                            operation, target):
     move_during_walk(monkeypatch, "box", texts / "moved", operation, target)
@@ -226,7 +221,6 @@ def test_size_leaves_out_a_named_folder_that_goes_mid_walk(run, texts, monkeypat
     }
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_size_leaves_out_a_named_folder_replaced_by_a_file(run, texts, monkeypatch):
     move_during_walk(monkeypatch, "box", texts / "moved", "scandir", "box/sub",
                      replacement="empty.txt")
@@ -235,7 +229,6 @@ def test_size_leaves_out_a_named_folder_replaced_by_a_file(run, texts, monkeypat
     assert result.err == "measure: box: it is no longer a folder; left out.\n"
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_size_passes_over_a_vanished_file(run, texts, monkeypatch):
     move_during_walk(monkeypatch, "box/a.txt", texts / "moved", "lstat", "box/a.txt")
     result = run(CMD, "size", "box", cwd=texts)
@@ -243,7 +236,6 @@ def test_size_passes_over_a_vanished_file(run, texts, monkeypatch):
     assert result.out == "234 bytes  box (2 files, 1 skipped)\n234 bytes  total\n"
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 @pytest.mark.parametrize("flags", [(), ("--json",)])
 def test_size_counts_skipped_files_and_subfolders_per_folder(run, texts, monkeypatch, flags):
     (texts / "other").mkdir()

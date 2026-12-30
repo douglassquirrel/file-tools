@@ -233,8 +233,12 @@ that starts with `-` goes after `--`, as with any command (`measure lines -- -no
   `2026-11-27T08:12:00Z`,
   `2026-11-27T08:12Z`, either with an offset instead of `Z` (`+01:00`), `2026-11-27` (its midnight
   UTC) or `08:12Z` (today, UTC). A time with no zone is refused: add `Z` for UTC.
-- **`size PATH ...`**: a file's length in bytes; a folder's total over every regular file in it at
-  any depth, hidden ones included, symbolic links not followed.
+- **`size PATH ...`** gives a file's length in bytes or a folder's total over every regular file
+  in it at any depth, hidden ones included. It does not follow symbolic links inside the folder.
+  If files or subfolders disappear during the walk, the folder's line shows how many entries
+  were skipped, as in `(1 file, 2 skipped)`. A subfolder that disappears before it can be
+  opened counts once. If the named folder itself disappears or any folder cannot be read or
+  entered, `size` leaves the whole named folder out, gives the reason and exits 1.
 - **`length FILE ...`**: each file's playing time, from `ffprobe`, as hours, minutes and seconds to a
   tenth. Each file gets `--timeout` seconds (default 30).
 - **`lines FILE ...`**: the number of lines, counting a last line with no newline (`wc -l` does not).
@@ -272,7 +276,8 @@ $ measure words takes/notes.txt --json
 With `--newer-than` naming a file, the line ends `(the time of FILE)`. `count --json` gives `dir`,
 `files`, `newer` and `newer_than` (`null` without the flag); the others give `verb`, `items` (each
 `path` with `bytes`, and `files` for a folder; `seconds`; `lines`; or `words`), `total` and `errors`
-(each `path` and `error`).
+(each `path` and `error`). For `size`, a folder item also has `skipped` when the combined number
+of files and subfolders passed over is greater than zero.
 
 ## Errors and exit codes
 
@@ -321,13 +326,15 @@ Every message goes to stderr, starting `changes:`.
 | `cannot write in records (input/output error); nothing was recorded. An empty file is left at records/changes-0005.json: move it away.` | The drive failed as the record was being named (a disk without hard links). Look at the drive, move the empty file away and run again. |
 | `--records nowhere is not a folder`, `give at least one --name or --folder`, `'Book.docx' is not LABEL=PATH`, `the label ms is used twice`, `each --folder needs one --glob and one --key, in the same order`, `--glob sub/*.md must not contain /`, `--key ^(fc- is not a regular expression`, `--key ^fc-\d+ has no group: put the part that names a file in ( )` (exit 2) | Correct the command line. |
 
-**`measure`.** Exit **0**: everything measured. Exit **1**: something could not be measured (it is
-named on stderr, starting `measure:`, and left out of the total; the rest are measured), or
-`ffprobe` is missing. Exit **2**: bad arguments.
+**`measure`.** Exit **0** means everything was measured or `size` skipped files or subfolders
+that disappeared during measurement. Look for `skipped` on the folder's line or in its JSON item.
+Exit **1**: something could not be measured (it is named on stderr, starting `measure:`, and
+left out of the total; the rest are measured), or `ffprobe` is missing. Exit **2**: bad arguments.
 
 | Message | What to do |
 |---|---|
 | `take 4.wav: it does not exist; left out.` | Correct the name. |
+| `box: it is no longer a folder; left out.` | The path changed while `size` was running. Check that it still names the folder you want, then run again. |
 | `notes.txt: it cannot be read (permission denied); left out.` / `box: box/sub cannot be read (permission denied); left out.` | Make it readable. |
 | `box: it is a folder (only size measures a folder); left out.` | Give its files, or use `size`. |
 | `take.wav: ffprobe could not read it (take.wav: Invalid data found when processing input); left out.` | It is not audio or video, or it is damaged or still arriving. |
@@ -402,6 +409,12 @@ ffprobe's reasons; on a real book's 421 tickets, its manuscript and one ticket, 
   --recursive` passes over a subfolder that goes while it runs.
 - 30 December 2026: When a folder's permissions prevent `changes` from reaching a `--name` file,
   it now says `cannot read` and gives the reason. It used to say the file was missing.
+- 30 December 2026: If a subfolder goes while `measure size` runs, it now gives the total for
+  the rest of the folder. It used to leave the whole folder out.
+- 30 December 2026: `measure size` now passes over files that disappear too. It reports how
+  many files and subfolders it skipped on the affected folder's line and in `--json` as
+  `skipped`. If the named folder goes away during the walk, the command now leaves it out
+  with a reason and exits 1.
 
 ## Contributing
 

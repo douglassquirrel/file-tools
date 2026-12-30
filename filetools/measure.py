@@ -89,7 +89,9 @@ HELP = """Facts about files, read only, so that nobody needs a loop to get them.
 
 Each prints one line per item and a total line; --json prints the same numbers as JSON.
 It never writes, moves or deletes anything, so it has no --dry-run.
-Exit codes: 0 everything measured, 1 something could not be, 2 bad arguments."""
+Exit codes: 0 everything measured, 1 something could not be, 2 bad arguments.
+size can also exit 0 if files or subfolders disappear during measurement.
+Look for "skipped" on the folder's line or in its JSON item."""
 
 
 def _parser():
@@ -146,15 +148,23 @@ def _arguments(argv, now):
     return args
 
 
+def _walk(folder, onerror, onskip=None):
+    """Pass over vanished subfolders, but report a missing FOLDER and all other errors."""
+    def unreadable(problem):
+        gone = isinstance(problem, (FileNotFoundError, NotADirectoryError))
+        if gone and problem.filename != folder:
+            if onskip is not None:
+                onskip()
+        else:
+            onerror(problem)
+
+    return os.walk(folder, onerror=unreadable)
+
+
 def _files_in(folder, pattern, recursive, hidden, onerror):
     """The lstat of each file to count in FOLDER; ONERROR is told of a folder that cannot be
     read. A subfolder that goes while the count runs is passed over, as a file is."""
-    def unreadable(problem):
-        gone = isinstance(problem, (FileNotFoundError, NotADirectoryError))
-        if not (gone and problem.filename != folder):
-            onerror(problem)
-
-    for root, dirs, files in os.walk(folder, onerror=unreadable):
+    for root, dirs, files in _walk(folder, onerror):
         if not hidden:
             dirs[:] = [name for name in dirs if not name.startswith(".")]
         for name in files:
@@ -215,21 +225,34 @@ def _folder_error(problem):
 
 
 def _size(path):
-    """The bytes in the file at PATH, or in every regular file under the folder at PATH (hidden
-    ones included, symbolic links not followed), with the number of files (None for a file)."""
+    """Measure a file or sum regular files under PATH, including hidden files, ignoring links.
+    For a folder, count the files measured and any entries that vanished during the walk."""
     if not os.path.isdir(path):
         return {"bytes": os.stat(path).st_size}
+
+    result = {"bytes": 0, "files": 0}
 
     def unreadable(problem):
         raise LeftOut(_folder_error(problem))
 
-    total = files = 0
-    for root, _dirs, names in os.walk(path, onerror=unreadable):
+    def skipped():
+        result["skipped"] = result.get("skipped", 0) + 1
+
+    for root, _dirs, names in _walk(path, unreadable, skipped):
         for name in names:
-            info = os.lstat(os.path.join(root, name))
+            try:
+                info = os.lstat(os.path.join(root, name))
+            except FileNotFoundError:
+                skipped()
+                continue
             if stat.S_ISREG(info.st_mode):
-                total, files = total + info.st_size, files + 1
-    return {"bytes": total, "files": files}
+                result["bytes"] += info.st_size
+                result["files"] += 1
+
+    # Missing children can mean PATH itself vanished. Follow a link named by the user.
+    if not stat.S_ISDIR(os.stat(path).st_mode):
+        raise LeftOut("it is no longer a folder")
+    return result
 
 
 def _text(counter, key):
@@ -296,9 +319,13 @@ def _report(verb, items, errors, key, show, as_json):
                          ensure_ascii=False))
     else:
         for item in items:
-            print(f"{show(item[key])}  {item['path']}"
-                  + (f" ({item['files']} file{'' if item['files'] == 1 else 's'})"
-                     if "files" in item else ""))
+            line = f"{show(item[key])}  {item['path']}"
+            if "files" in item:
+                details = f"{item['files']} file{'' if item['files'] == 1 else 's'}"
+                if "skipped" in item:
+                    details += f", {item['skipped']} skipped"
+                line += f" ({details})"
+            print(line)
         print(f"{show(total)}  total")
     return 1 if errors else 0
 
