@@ -261,6 +261,17 @@ def test_refuses_a_name_that_is_a_folder(run, book):
             words="the ms file tasks is not there (or is not a file)")
 
 
+def test_refuses_a_link_loop_a_path_through_a_file_and_a_long_name(run, book):
+    (book.root / "loop").symlink_to("loop")
+    for path in ("loop", "Book.docx/x", "a" * 300):
+        result = run(CMD, "--records", "records", "--name", f"ms={path}", "--update",
+                     cwd=book.root)
+        assert (result.code, result.out) == (1, "")
+        assert result.err == (f"changes: the ms file {path} is not there (or is not a file); "
+                              "nothing was written. Check the path.\n")
+        assert not list((book.root / "records").iterdir())
+
+
 def test_refuses_a_name_it_cannot_read(run, book):
     before = snapshot(book.root)
     os.chmod(book.root / "Book.docx", 0)
@@ -271,6 +282,22 @@ def test_refuses_a_name_it_cannot_read(run, book):
     assert (result.code, result.out) == (1, "")
     assert result.err == ("changes: cannot read Book.docx (permission denied); nothing was "
                           "written. Check its permissions.\n")
+    assert snapshot(book.root) == before
+
+
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_refuses_a_name_in_a_folder_it_cannot_enter(run, book):
+    tasks = book.root / "tasks"
+    before = snapshot(book.root)
+    tasks.chmod(0o444)
+    try:
+        result = run(CMD, "--records", "records", "--name", "ticket=tasks/fc-1 - One.md",
+                     "--update", cwd=book.root)
+    finally:
+        tasks.chmod(0o755)
+    assert (result.code, result.out) == (1, "")
+    assert result.err == ("changes: cannot read tasks/fc-1 - One.md (permission denied); "
+                          "nothing was written. Check its permissions.\n")
     assert snapshot(book.root) == before
 
 
