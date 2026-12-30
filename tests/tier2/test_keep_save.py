@@ -479,6 +479,18 @@ def test_keep_says_why_a_missing_or_half_file_has_not_arrived(run, book, name, d
     assert not (book.copies / "ms242.docx").exists()
 
 
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+@pytest.mark.parametrize("name", ["Half.ppsx", "Half.ODT", "Half.pages"])
+def test_keep_refuses_a_half_arrived_zip_of_another_kind(run, book, name):
+    (book.root / name).write_bytes(b"PK")
+    before = snapshot(book.root)
+    result = run(CMD, "keep", name, "--copies", "compare", cwd=book.root)
+    assert (result.code, result.out) == (1, "")
+    assert result.err == (f"keep-save: {name} has not arrived: it does not open as a zip "
+                          "(an Office file is a zip): not complete yet?\n")
+    assert snapshot(book.root) == before
+
+
 def test_keep_refuses_a_save_removed_while_it_is_copied(run, book, monkeypatch):
     copy = keep_save.copy_new
 

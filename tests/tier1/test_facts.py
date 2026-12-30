@@ -4,7 +4,9 @@ import hashlib
 import zipfile
 from datetime import datetime, timezone
 
-from filetools.facts import arrival, core_properties, local_time, sha256_of, thousands
+import pytest
+
+from filetools.facts import arrival, core_properties, is_office, local_time, sha256_of, thousands
 
 CORE = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties"
@@ -61,6 +63,28 @@ def test_zip_check_applies_to_pptx_xlsx_and_zip_in_any_case(tmp_path):
         path = tmp_path / name
         path.write_bytes(b"not a zip at all")
         assert arrival(path).startswith("it does not open as a zip"), name
+
+
+OTHER_ZIPS = ["show.ppsx", "show.PPSM", "deck.potm", "sheet.xltm", "sheet.xlsb", "text.Odt",
+              "book.pages"]
+
+
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+@pytest.mark.parametrize("name", OTHER_ZIPS)
+def test_zip_check_applies_to_the_other_zip_based_endings(tmp_path, name):
+    whole = office(tmp_path / "whole.zip", core=None).read_bytes()
+    path = tmp_path / name
+    path.write_bytes(whole[: len(whole) // 2])
+    assert arrival(path) == "it does not open as a zip (an Office file is a zip): not complete yet?"
+
+
+@pytest.mark.parametrize("name", OTHER_ZIPS)
+def test_a_whole_zip_of_another_kind_has_arrived_and_no_facts_are_read_from_it(tmp_path, name):
+    core = CORE.format(by="Ada Example", revision="7", modified="2026-10-06T17:00:00Z")
+    path = office(tmp_path / name, core=core)
+    assert arrival(path) is None
+    assert core_properties(path) is None
+    assert not is_office(path)
 
 
 def test_a_non_empty_text_file_has_arrived_without_a_zip_check(tmp_path):
