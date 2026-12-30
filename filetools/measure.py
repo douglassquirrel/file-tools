@@ -13,7 +13,7 @@ import sys
 import zipfile
 from datetime import datetime, timedelta, timezone
 
-from filetools.facts import is_office
+from filetools.facts import CHECKED_ONLY, is_office
 
 DATE = r"(?P<date>\d{4}-\d\d-\d\d)"
 CLOCK = r"(?P<hour>\d\d):(?P<minute>\d\d)(?::(?P<second>\d\d))?"
@@ -262,8 +262,8 @@ def _size(path):
     return result
 
 
-# These names affect text counts only. keep-save uses the rules in facts.py.
-EXTRA_OFFICE = {".ppsx", ".ppsm", ".potm", ".xltm", ".xlsb"}
+# Left out by name, beside is_office's endings. A .odt or .pages file is judged by its content.
+EXTRA_OFFICE = CHECKED_ONLY - {".odt", ".pages"}
 
 
 def _check_zip(handle):

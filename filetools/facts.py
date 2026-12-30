@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 ZIP_BASED = {".docx", ".docm", ".dotx", ".dotm", ".pptx", ".pptm", ".potx",
              ".xlsx", ".xlsm", ".xltx", ".zip"}
-# Zips too, so a save must open as one; no facts are read from these, and measure counts them.
+# Zips too, so a save must open as one; no facts are read from these.
 CHECKED_ONLY = {".ppsx", ".ppsm", ".potm", ".xltm", ".xlsb", ".odt", ".pages"}
 CP = "{http://schemas.openxmlformats.org/package/2006/metadata/core-properties}"
 DCTERMS = "{http://purl.org/dc/terms/}"
