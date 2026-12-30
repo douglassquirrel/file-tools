@@ -97,8 +97,8 @@ whatever their names.
 Each prints one line per item and a total line; --json prints the same numbers as JSON.
 It never writes, moves or deletes anything, so it has no --dry-run.
 Exit codes: 0 everything measured, 1 something could not be, 2 bad arguments.
-size can also exit 0 if files or subfolders disappear during measurement.
-Look for "skipped" on the folder's line or in its JSON item."""
+count and size can also exit 0 if files or subfolders disappear during measurement.
+Look for "skipped" on the folder's line or in the JSON output."""
 
 
 def _parser():
@@ -155,23 +155,22 @@ def _arguments(argv, now):
     return args
 
 
-def _walk(folder, onerror, onskip=None):
-    """Pass over vanished subfolders, but report a missing FOLDER and all other errors."""
+def _walk(folder, onerror, onskip):
+    """Call ONSKIP for each vanished subfolder and ONERROR for a missing FOLDER or other error."""
     def unreadable(problem):
         gone = isinstance(problem, (FileNotFoundError, NotADirectoryError))
         if gone and problem.filename != folder:
-            if onskip is not None:
-                onskip()
+            onskip()
         else:
             onerror(problem)
 
     return os.walk(folder, onerror=unreadable)
 
 
-def _files_in(folder, pattern, recursive, hidden, onerror):
+def _files_in(folder, pattern, recursive, hidden, onerror, onskip):
     """The lstat of each file to count in FOLDER; ONERROR is told of a folder that cannot be
-    read. A subfolder that goes while the count runs is passed over, as a file is."""
-    for root, dirs, files in _walk(folder, onerror):
+    read. ONSKIP is told of each file or subfolder that goes while the count runs."""
+    for root, dirs, files in _walk(folder, onerror, onskip):
         if not hidden:
             dirs[:] = [name for name in dirs if not name.startswith(".")]
         for name in files:
@@ -180,6 +179,7 @@ def _files_in(folder, pattern, recursive, hidden, onerror):
                 try:
                     info = os.lstat(os.path.join(root, name))
                 except FileNotFoundError:
+                    onskip()
                     continue
                 except OSError as problem:  # the folder may be listed but not entered
                     problem.filename = root
@@ -193,7 +193,14 @@ def _files_in(folder, pattern, recursive, hidden, onerror):
 
 def _count(args):
     problems = []
-    files = list(_files_in(args.dir, args.pattern, args.recursive, args.hidden, problems.append))
+    skipped = 0
+
+    def onskip():
+        nonlocal skipped
+        skipped += 1
+
+    files = list(_files_in(args.dir, args.pattern, args.recursive, args.hidden,
+                           problems.append, onskip))
     errors = [{"path": args.dir, "error": _folder_error(problem)} for problem in problems]
     for error in errors:
         _report_error(error["path"], error["error"])
@@ -204,11 +211,15 @@ def _count(args):
         when = args.since.strftime("%Y-%m-%dT%H:%M:%SZ") if args.since else None
         result = {"verb": "count", "dir": args.dir, "files": len(files), "newer": newer,
                   "newer_than": when}
+        if skipped:
+            result["skipped"] = skipped
         if errors:
             result["errors"] = errors
         print(json.dumps(result, ensure_ascii=False))
     else:
         line = f"{len(files)} file{'' if len(files) == 1 else 's'} in {args.dir}"
+        if skipped:
+            line += f" ({skipped} skipped)"
         if args.since is not None:
             line += f"; {newer} changed after {args.since.strftime('%Y-%m-%d %H:%M:%S')}Z"
             if args.since_file:

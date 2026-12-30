@@ -226,7 +226,9 @@ that starts with `-` goes after `--`, as with any command (`measure lines -- -no
 - **`count DIR`**: the regular files directly in DIR. Names starting with `.` are left out unless
   `--hidden`; `--recursive` counts in subfolders too (not hidden ones, unless `--hidden`); symbolic
   links are not counted. `--pattern` matches each file's name with shell wildcards, case-sensitive.
-  A file or subfolder that goes while the count runs is passed over.
+  If files or subfolders disappear during the count, the line shows how many entries
+  were skipped, as in `3 files in takes (2 skipped)`. A subfolder that disappears before
+  it can be opened counts once.
   If a folder cannot be read, `count` names it on stderr, still prints what it could count, and
   exits 1 (with `--json`, an `errors` list is added).
   **`--newer-than`** also counts the files changed strictly after a time: the modification time of a
@@ -282,10 +284,11 @@ $ measure words takes/notes.txt --json
 ```
 
 With `--newer-than` naming a file, the line ends `(the time of FILE)`. `count --json` gives `dir`,
-`files`, `newer` and `newer_than` (`null` without the flag); the others give `verb`, `items` (each
+`files`, `newer` and `newer_than` (`null` without the flag). The other verbs give `verb`, `items` (each
 `path` with `bytes`, and `files` for a folder; `seconds`; `lines`; or `words`), `total` and `errors`
-(each `path` and `error`). For `size`, a folder item also has `skipped` when the combined number
-of files and subfolders passed over is greater than zero.
+(each `path` and `error`). When files or subfolders disappear, `skipped` gives their combined
+number at the top level for `count` and on the affected folder item for `size`. It is omitted
+when zero.
 
 ## Errors and exit codes
 
@@ -334,8 +337,9 @@ Every message goes to stderr, starting `changes:`.
 | `cannot write in records (input/output error); nothing was recorded. An empty file is left at records/changes-0005.json: move it away.` | The drive failed as the record was being named (a disk without hard links). Look at the drive, move the empty file away and run again. |
 | `--records nowhere is not a folder`, `give at least one --name or --folder`, `'Book.docx' is not LABEL=PATH`, `the label ms is used twice`, `each --folder needs one --glob and one --key, in the same order`, `--glob sub/*.md must not contain /`, `--key ^(fc- is not a regular expression`, `--key ^fc-\d+ has no group: put the part that names a file in ( )` (exit 2) | Correct the command line. |
 
-**`measure`.** Exit **0** means everything was measured or `size` skipped files or subfolders
-that disappeared during measurement. Look for `skipped` on the folder's line or in its JSON item.
+**`measure`.** Exit **0** means everything was measured or `count` or `size` skipped files or
+subfolders that disappeared during measurement. Look for `skipped` on the folder's line or in
+the JSON output.
 Exit **1**: something could not be measured (it is named on stderr, starting `measure:`, and
 left out of the total; the rest are measured), or `ffprobe` is missing. Exit **2**: bad arguments.
 
@@ -440,6 +444,9 @@ ffprobe's reasons; on a real book's 421 tickets, its manuscript and one ticket, 
   cut off at the end if they start with a zip header. They refuse `.ppsx`, `.ppsm`, `.potm`,
   `.xltm` and `.xlsb` files by name. They explain why, total the other files and exit 1.
   Earlier counts of archive bytes tell you nothing about the text inside.
+- 30 December 2026: `measure count` now reports how many files and subfolders disappeared
+  during the count, on the folder's line and in `--json` as `skipped`. Earlier counts could
+  be short without warning.
 
 ## Contributing
 

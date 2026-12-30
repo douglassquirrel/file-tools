@@ -711,7 +711,6 @@ def test_count_as_json_says_which_folder_it_could_not_read(run, recordings):
         {"path": "takes", "error": "takes/old cannot be read (permission denied)"}]
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_count_passes_over_a_file_that_goes_while_it_counts(run, recordings, monkeypatch):
     real = os.lstat
 
@@ -725,7 +724,6 @@ def test_count_passes_over_a_file_that_goes_while_it_counts(run, recordings, mon
     assert (result.code, result.out, result.err) == (0, "3 files in takes (1 skipped)\n", "")
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_count_passes_over_a_subfolder_that_goes_while_it_runs(run, recordings, monkeypatch):
     real, gone = os.lstat, []
 
@@ -741,7 +739,6 @@ def test_count_passes_over_a_subfolder_that_goes_while_it_runs(run, recordings, 
     assert (result.code, result.out, result.err) == (0, "4 files in takes (1 skipped)\n", "")
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 @pytest.mark.parametrize("flags", [(), ("--json",)])
 def test_count_reports_skipped_files_and_subfolders_together(run, recordings, monkeypatch, flags):
     root = recordings.parent
@@ -760,7 +757,6 @@ def test_count_reports_skipped_files_and_subfolders_together(run, recordings, mo
         assert result.out == "2 files in takes (2 skipped); 1 changed after 2026-11-27 08:00:00Z\n"
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_count_reports_skips_alongside_unreadable_folders(run, recordings, monkeypatch):
     root = recordings.parent
     move_during_walk(monkeypatch, "takes/notes.txt", root / "moved", "lstat", "takes/notes.txt")
