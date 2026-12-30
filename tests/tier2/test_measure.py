@@ -3,12 +3,16 @@
 import json
 import os
 import shutil
+import struct
+import subprocess
+import sys
+import zipfile
 from datetime import datetime, timezone
 
 import pytest
 
 from filetools import measure
-from tests.tier2.conftest import make_docx, snapshot
+from tests.tier2.conftest import REPO, make_docx, snapshot
 
 CMD = "measure"
 NOW = datetime(2026, 11, 28, 7, 30, tzinfo=timezone.utc)
@@ -357,6 +361,31 @@ def test_words_json_gives_the_same_numbers(run, texts):
                     "total": 7, "errors": []}
 
 
+@pytest.mark.parametrize("verb, count", [("lines", 2), ("words", 3)])
+@pytest.mark.parametrize("source", ["file", "pipe"])
+def test_text_from_stdin(texts, verb, count, source):
+    command = [sys.executable, os.path.join(REPO, CMD), verb, "/dev/stdin"]
+    with (texts / "plain.txt").open("rb") as notes:
+        options = {"stdin": notes} if source == "file" else {"input": notes.read()}
+        result = subprocess.run(command, capture_output=True, timeout=30, check=False, **options)
+    assert (result.returncode, result.stderr) == (0, b"")
+    assert result.stdout == f"{count}  /dev/stdin\n{count}  total\n".encode()
+
+
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_leaving_out_a_zip_on_stdin_preserves_its_position(tmp_path):
+    path = tmp_path / "bundle.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("note.txt", "one two\n")
+    with path.open("rb") as source:
+        source.seek(7)
+        result = subprocess.run([sys.executable, os.path.join(REPO, CMD), "words", "/dev/stdin"],
+                                stdin=source, capture_output=True, text=True, check=False)
+        assert source.tell() == 7
+    assert (result.returncode, result.stdout) == (1, "0  total\n")
+    assert "zip archive" in result.stderr
+
+
 # --- 5: an Office file is a zip, so lines and words leave it out ----------------------------------
 
 OFFICE = ["Book.docx", "b.docm", "c.dotx", "d.dotm", "Deck.PPTX", "f.pptm", "g.potx", "h.xlsx",
@@ -390,6 +419,27 @@ def test_help_says_lines_and_words_leave_out_an_office_file(script):
     assert "lines and words leave out an Office file" in script(CMD, "--help").out
 
 
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_help_describes_zip_detection(script):
+    assert "a zip header at the start or a zip end record" in script(CMD, "--help").out
+
+
+@pytest.mark.parametrize("verb, count", [("lines", 2), ("words", 3)])
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_other_office_names_without_zip_content(run, texts, verb, count):
+    names = ["show.PpSx", "show.ppsm", "slides.POTM", "sheet.xltm", "book.xlsb"]
+    for name in names:
+        # An Office file wrapped for password protection need not look like a zip.
+        (texts / name).write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
+    result = measured(run, texts, verb, *names, "plain.txt", "--json")
+    assert result.code == 1
+    reason = "it has an Office file extension (save it as plain text to count it)"
+    assert json.loads(result.out) == {
+        "verb": verb, "items": [{"path": "plain.txt", verb: count}], "total": count,
+        "errors": [{"path": name, "error": reason} for name in names],
+    }
+
+
 @pytest.mark.parametrize("verb", ["lines", "words"])
 def test_an_office_name_keeps_the_reason_for_what_cannot_be_opened(run, texts, verb):
     (texts / "folder.docx").mkdir()
@@ -416,6 +466,78 @@ def test_lines_and_words_count_a_name_that_only_resembles_an_office_one(run, tmp
     result = measured(run, tmp_path, verb, *names)
     assert (result.code, result.err) == (0, "")
     assert result.out.splitlines() == [f"{each}  {name}" for name in names] + [f"{total}  total"]
+
+
+ZIP_REASON = ("it is a zip archive (extract the text files or export the document as plain "
+              "text, then count those files)")
+
+
+@pytest.mark.parametrize("verb, count", [("lines", 2), ("words", 3)])
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_a_zip_cut_short_under_any_name(run, texts, verb, count):
+    partial = texts / "download"
+    with zipfile.ZipFile(partial, "w") as archive:
+        archive.writestr("note.txt", "one two\n")
+    partial.write_bytes(partial.read_bytes()[:32])
+    (texts / "start.odt").write_bytes(b"PK\x03\x04")
+    result = measured(run, texts, verb, "download", "start.odt", "plain.txt")
+    assert result.code == 1
+    assert result.out == f"{count}  plain.txt\n{count}  total\n"
+    reason = ("it starts with a zip header (finish the download if needed, then extract the "
+              "text files or export the document as plain text)")
+    assert result.err.splitlines() == [f"measure: {name}: {reason}; left out."
+                                       for name in ("download", "start.odt")]
+
+
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_a_program_with_a_zip_at_the_end(run, texts):
+    program = texts / "program"
+    program.write_bytes(b"#!/usr/bin/env python3\n")
+    with zipfile.ZipFile(program, "a") as archive:
+        archive.writestr("note.txt", "one two\n")
+    result = measured(run, texts, "lines", "program")
+    assert (result.code, result.out) == (1, "0  total\n")
+    assert "it is, or ends with, a zip archive" in result.err
+
+
+@pytest.mark.parametrize("verb, count", [("lines", 2), ("words", 3)])
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_lines_and_words_leave_out_zip_archives_by_content(run, texts, verb, count):
+    archives = ["show.ppsx", "show.PPSM", "slides.potm", "sheet.xltm", "book.xlsb",
+                "letter.odt", "draft.pages", "bundle.zip", "renamed"]
+    for name in archives:
+        with zipfile.ZipFile(texts / name, "w") as archive:
+            archive.writestr("note.txt", "one two\n")
+    (texts / "note.pages").write_bytes(b"PK notes\n")
+    result = measured(run, texts, verb, "note.pages", *archives, "plain.txt")
+    assert result.code == 1
+    assert result.err.splitlines() == [f"measure: {name}: {ZIP_REASON}; left out."
+                                       for name in archives]
+    notes = 1 if verb == "lines" else 2
+    assert result.out.splitlines() == [f"{notes}  note.pages", f"{count}  plain.txt",
+                                       f"{notes + count}  total"]
+
+
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_words_json_leaves_out_even_an_empty_zip(run, texts):
+    with zipfile.ZipFile(texts / "empty.zip", "w"):
+        pass
+    result = measured(run, texts, "words", "empty.zip", "plain.txt", "--json")
+    assert result.code == 1
+    assert json.loads(result.out) == {"verb": "words",
+                                      "items": [{"path": "plain.txt", "words": 3}], "total": 3,
+                                      "errors": [{"path": "empty.zip", "error": ZIP_REASON}]}
+
+
+@pytest.mark.xfail(strict=True, reason="waiting for the code")
+def test_a_split_zip_does_not_stop_the_count(run, texts):
+    # ZIP64 locator on disk 1 of 2, followed by the end of the central directory.
+    locator = struct.pack("<4sLQL", b"PK\x06\x07", 1, 0, 2)
+    (texts / "split.zip").write_bytes(locator + b"PK\x05\x06" + bytes(18))
+    result = measured(run, texts, "lines", "split.zip", "plain.txt")
+    assert result.code == 1
+    assert result.err == f"measure: split.zip: {ZIP_REASON}; left out.\n"
+    assert result.out == "2  plain.txt\n2  total\n"
 
 
 def test_count_size_and_length_take_an_office_name_as_any_other(run, tmp_path, ffprobe):
