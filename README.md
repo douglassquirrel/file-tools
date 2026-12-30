@@ -244,6 +244,10 @@ that starts with `-` goes after `--`, as with any command (`measure lines -- -no
 - **`lines FILE ...`**: the number of lines, counting a last line with no newline (`wc -l` does not).
 - **`words FILE ...`**: the number of words, separated by any white space, the text read as UTF-8
   (bytes that are not UTF-8 are read as a replacement character, so a count always comes).
+- **Office files:** `lines` and `words` leave out a Word, PowerPoint or Excel file (`.docx .docm
+  .dotx .dotm .pptx .pptm .potx .xlsx .xlsm .xltx`, known by the name's ending, any case): it is a
+  zip with the text inside, so a count of its bytes means nothing. `count`, `size` and `length`
+  take it as any other file.
 
 On invented files (two tones, a note, a hidden file, an older take in a subfolder):
 
@@ -337,6 +341,7 @@ left out of the total; the rest are measured), or `ffprobe` is missing. Exit **2
 | `box: it is no longer a folder; left out.` | The path changed while `size` was running. Check that it still names the folder you want, then run again. |
 | `notes.txt: it cannot be read (permission denied); left out.` / `box: box/sub cannot be read (permission denied); left out.` | Make it readable. |
 | `box: it is a folder (only size measures a folder); left out.` | Give its files, or use `size`. |
+| `Book.docx: it is an Office file, whose text is inside a zip (save it as plain text to count it); left out.` | Save or export a plain-text copy (CSV for a spreadsheet) and count that. |
 | `take.wav: ffprobe could not read it (take.wav: Invalid data found when processing input); left out.` | It is not audio or video, or it is damaged or still arriving. |
 | `still.png: ffprobe gave no playing time; left out.` | A still image or other file with no duration. |
 | `take.wav: ffprobe took more than 30 seconds; left out.` | Try again, or with a longer `--timeout`. |
@@ -415,6 +420,10 @@ ffprobe's reasons; on a real book's 421 tickets, its manuscript and one ticket, 
   many files and subfolders it skipped on the affected folder's line and in `--json` as
   `skipped`. If the named folder goes away during the walk, the command now leaves it out
   with a reason and exits 1.
+- 30 December 2026: `measure lines` and `measure words` now leave out a Word, PowerPoint or Excel
+  file (`.docx`, `.pptx`, `.xlsx` and their kin), say why and exit 1. They used to count the bytes
+  of the zip and print a number that meant nothing, with exit 0. Do not rely on an earlier count of
+  such a file.
 
 ## Contributing
 

@@ -12,6 +12,8 @@ import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 
+from filetools.facts import is_office
+
 DATE = r"(?P<date>\d{4}-\d\d-\d\d)"
 CLOCK = r"(?P<hour>\d\d):(?P<minute>\d\d)(?::(?P<second>\d\d))?"
 ZONE = r"(?P<zone>Z|[+-]\d\d:\d\d)?"
@@ -86,6 +88,9 @@ HELP = """Facts about files, read only, so that nobody needs a loop to get them.
   length  the playing time of each audio or video file (needs ffprobe, from ffmpeg)
   lines   how many lines each file has (a last line with no newline counts)
   words   how many words each file has
+
+lines and words leave out an Office file (.docx, .pptx, .xlsx and the like): its text is
+inside a zip.
 
 Each prints one line per item and a total line; --json prints the same numbers as JSON.
 It never writes, moves or deletes anything, so it has no --dry-run.
@@ -256,10 +261,15 @@ def _size(path):
 
 
 def _text(counter, key):
-    """A measure of one text file by COUNTER, under KEY; a folder is left out."""
+    """A measure of one text file by COUNTER, under KEY; a folder or an Office file is left out."""
     def measure_one(path):
         if os.path.isdir(path):
             raise LeftOut("it is a folder (only size measures a folder)")
+        if is_office(path):
+            with open(path, "rb"):  # one that is missing or unreadable is said to be that
+                pass
+            raise LeftOut("it is an Office file, whose text is inside a zip (save it as plain "
+                          "text to count it)")
         return {key: counter(path)}
     return measure_one
 

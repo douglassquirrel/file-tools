@@ -364,7 +364,6 @@ OFFICE = ["Book.docx", "b.docm", "c.dotx", "d.dotm", "Deck.PPTX", "f.pptm", "g.p
 OFFICE_REASON = "it is an Office file, whose text is inside a zip (save it as plain text to count it)"
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 @pytest.mark.parametrize("verb, count", [("lines", 2), ("words", 3)])
 def test_lines_and_words_leave_out_each_kind_of_office_file(run, texts, verb, count):
     for name in OFFICE:
@@ -376,7 +375,6 @@ def test_lines_and_words_leave_out_each_kind_of_office_file(run, texts, verb, co
     assert result.out.splitlines() == [f"{count}  plain.txt", f"{count}  total"]
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_words_json_puts_an_office_file_among_the_errors(run, texts):
     odd = 'Café "$HOME".docx'
     make_docx(texts / odd)
@@ -387,7 +385,6 @@ def test_words_json_puts_an_office_file_among_the_errors(run, texts):
                                       "errors": [{"path": odd, "error": OFFICE_REASON}]}
 
 
-@pytest.mark.xfail(strict=True, reason="waiting for the code")
 def test_help_says_lines_and_words_leave_out_an_office_file(script):
     assert "lines and words leave out an Office file" in script(CMD, "--help").out
 
